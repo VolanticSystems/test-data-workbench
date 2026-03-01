@@ -6,7 +6,7 @@ import json
 from typing import List, Dict, Any, Optional, Union
 from pathlib import Path
 from dataclasses import dataclass
-from core.models import ValidationResult, SchemaInfo, GeneratorSet
+from core.models import ValidationResult, SchemaInfo
 
 
 @dataclass

@@ -71,14 +71,14 @@ class DefensiveGeneratorManager:
         generator_info = self.generators[entity_type]
         
         # Try primary generator first
-        if self.feature_flags.is_enabled('advanced_generation'):
+        if self.feature_flags.is_enabled('basic_generation'):
             result = self._try_primary_generator(entity_type, generator_info, count, **kwargs)
             if result.success:
                 self._record_performance(entity_type, 'primary', start_time)
                 return result
-        
+
         # Try fallback generator
-        if generator_info.fallback_class and self.feature_flags.is_enabled('fallback_generation'):
+        if generator_info.fallback_class and self.feature_flags.is_enabled('simple_fallbacks'):
             result = self._try_fallback_generator(entity_type, generator_info, count, **kwargs)
             if result.success:
                 self._record_performance(entity_type, 'fallback', start_time)
@@ -293,30 +293,37 @@ class DefensiveGeneratorManager:
         }
     
     def _sort_by_dependencies(self, entity_types: List[str]) -> List[str]:
-        """Sort entity types by dependency order."""
+        """Sort entity types by dependency order (with cycle detection)."""
         sorted_types = []
         visited = set()
-        
+        in_stack = set()
+
         def visit(entity_type: str):
             if entity_type in visited or entity_type not in self.generators:
                 return
-            
-            visited.add(entity_type)
-            
+            if entity_type in in_stack:
+                # Cycle detected - break it by skipping
+                self.logger.warning(f"Dependency cycle detected involving {entity_type}")
+                return
+
+            in_stack.add(entity_type)
+
             # Visit dependencies first
             for dep in self.generators[entity_type].dependencies:
                 visit(dep)
-            
+
+            in_stack.discard(entity_type)
+            visited.add(entity_type)
             sorted_types.append(entity_type)
-        
+
         for entity_type in entity_types:
             visit(entity_type)
-        
+
         # Add unvisited types at the end
         for entity_type in entity_types:
             if entity_type not in sorted_types:
                 sorted_types.append(entity_type)
-        
+
         return sorted_types
     
     def _with_timeout(self, func: Callable, timeout_seconds: int = 30) -> Any:

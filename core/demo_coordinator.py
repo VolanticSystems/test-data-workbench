@@ -220,17 +220,17 @@ class DemoCoordinator:
         test_results = {}
         
         try:
-            if feature.name == "schema_analysis":
+            if feature.name == "Schema Analysis":
                 test_results = self._test_schema_analysis()
-            elif feature.name == "generator_creation":
+            elif feature.name == "Generator Creation":
                 test_results = self._test_generator_creation()
-            elif feature.name == "rapid_deployment":
+            elif feature.name == "90-Second Deployment":
                 test_results = self._test_rapid_deployment()
-            elif feature.name == "team_templates":
+            elif feature.name == "Team Templates":
                 test_results = self._test_team_templates()
-            elif feature.name == "defensive_fallbacks":
+            elif feature.name == "Defensive Fallbacks":
                 test_results = self._test_defensive_fallbacks()
-            elif feature.name == "live_api":
+            elif feature.name == "Live API Demo":
                 test_results = self._test_live_api()
             else:
                 test_results = {"status": "unknown", "message": "No test implemented"}

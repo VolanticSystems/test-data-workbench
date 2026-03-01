@@ -166,8 +166,8 @@ class TestV4Integration:
             assert len(result.config_files) > 0
             assert len(result.templates) > 0
             
-            # Check that files would be created
-            assert "generators" in str(result.generated_code.keys())
+            # Check that generators were created for the demo tables
+            assert any(name in result.generated_code for name in ["users", "products", "orders"])
     
     def test_validation_integration(self, demo_schema):
         """Test validation system integration."""
@@ -228,8 +228,8 @@ class TestGenerator:
         """Test complete end-to-end workflow."""
         
         # Step 1: Schema Analysis (with fallback)
-        analyzer = SchemaAnalyzer()
-        schema_info = analyzer._create_demo_schema()  # Use demo schema
+        adapter = RapidAdapter()
+        schema_info = adapter._create_demo_schema()  # Use demo schema
         
         assert schema_info.database_name == "demo_ecommerce"
         assert len(schema_info.tables) >= 3
@@ -271,14 +271,14 @@ class TestGenerator:
             if "beginner" in template_name:
                 with tempfile.NamedTemporaryFile(mode='w', suffix='.py', delete=False) as f:
                     f.write(template_code)
-                    f.flush()
-                    
-                    result = validator.validate_full_contribution(Path(f.name))
-                    # Should be valid or have only warnings
-                    assert result.valid or len(result.errors) == 0
-                    
-                    Path(f.name).unlink()
-                    break
+                    temp_path = f.name
+
+                result = validator.validate_full_contribution(Path(temp_path))
+                # Should be valid or have only warnings
+                assert result.valid or len(result.errors) == 0
+
+                Path(temp_path).unlink()
+                break
         
         # Step 7: Demo Preparation
         coordinator = DemoCoordinator()
@@ -304,29 +304,23 @@ class TestGenerator:
         
         return templates
     
-    def test_error_resilience(self):
+    @pytest.mark.asyncio
+    async def test_error_resilience(self):
         """Test system resilience to errors."""
-        
+
         # Test schema analyzer with invalid connection
         analyzer = SchemaAnalyzer()
-        
+
         # This should not crash, should return fallback schema
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        try:
-            schema_info = loop.run_until_complete(
-                analyzer.analyze_production_schema("invalid://connection")
-            )
-            
-            # Should return fallback schema, not crash
-            assert schema_info is not None
-            assert "error" in schema_info.analysis_metadata or "fallback" in schema_info.analysis_metadata
-        finally:
-            loop.close()
-        
+        schema_info = await analyzer.analyze_production_schema("invalid://connection")
+
+        # Should return fallback schema, not crash
+        assert schema_info is not None
+        assert "error" in schema_info.analysis_metadata or "fallback_mode" in schema_info.analysis_metadata
+
         # Test defensive manager with broken generator
         manager = DefensiveGeneratorManager()
-        
+
         # This should use fallback, not crash
         result = manager.generate_safely("nonexistent_entity", 5)
         assert result.success
@@ -349,11 +343,11 @@ class TestGenerator:
         
         # Generator creation should be fast
         start_time = time.time()
-        factory = GeneratorFactory()
+        adapter = RapidAdapter()
         # Test simple generation (not full schema)
-        simple_code = factory._create_emergency_generator("test_table")
+        simple_code = adapter._create_emergency_generator("test_table")
         creation_time = time.time() - start_time
-        
+
         assert creation_time < 0.5  # Should be very fast
         assert "class" in simple_code
         

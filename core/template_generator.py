@@ -428,8 +428,10 @@ class {{ class_name }}Generator:
             if not self._validate_{{ column.name }}(record.get('{{ column.name }}')):
                 return False
 {%- endfor %}
+{%- else %}
+            pass  # No column-level validation
 {%- endif %}
-        
+
         return True
     
 {%- if columns %}

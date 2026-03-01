@@ -36,6 +36,7 @@ class FeatureFlags:
         """Safely enable experimental feature."""
         if feature in self.experimental_features:
             self.enabled_features.add(feature)
+            self.disabled_features.discard(feature)
             return True
         return False
     

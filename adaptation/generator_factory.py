@@ -99,27 +99,32 @@ class GeneratorFactory:
         )
     
     def _sort_by_dependencies(self, tables: List[Table], relationships: List[Relationship]) -> List[Table]:
-        """Sort tables to generate independent entities first."""
+        """Sort tables to generate independent entities first (with cycle detection)."""
         table_deps = {}
         for table in tables:
             deps = [rel.to_table for rel in relationships if rel.from_table == table.name]
             table_deps[table.name] = deps
-        
-        # Simple topological sort
+
+        # Topological sort with cycle detection
         sorted_names = []
         visited = set()
-        
+        in_stack = set()
+
         def visit(name: str):
             if name in visited or name not in table_deps:
                 return
-            visited.add(name)
+            if name in in_stack:
+                return  # Cycle detected - break it
+            in_stack.add(name)
             for dep in table_deps[name]:
                 visit(dep)
+            in_stack.discard(name)
+            visited.add(name)
             sorted_names.append(name)
-        
+
         for table in tables:
             visit(table.name)
-        
+
         # Return tables in sorted order
         table_map = {t.name: t for t in tables}
         return [table_map[name] for name in sorted_names if name in table_map]
@@ -456,9 +461,10 @@ class {{ class_name }}FallbackGenerator:
     
     def _create_simple_fallback(self, table: Table) -> str:
         """Ultra-simple fallback for critical failures."""
+        table_name = table.name
         return f'''
-def generate_{table.name}(count=1):
-    return [{{"id": i, "data": f"sample_{table.name}_{i}"}} for i in range(count)]
+def generate_{table_name}(count=1):
+    return [{{"id": i, "data": f"sample_{table_name}_{{i}}"}} for i in range(count)]
 '''
     
     def _get_table_dependencies(self, table: Table, schema: SchemaInfo) -> List[str]:
@@ -478,28 +484,33 @@ def generate_{table.name}(count=1):
         )
     
     def _calculate_dependency_order(self, relationships: List[Relationship]) -> List[str]:
-        """Calculate order to generate data respecting dependencies."""
+        """Calculate order to generate data respecting dependencies (with cycle detection)."""
         deps = {}
         for rel in relationships:
             if rel.from_table not in deps:
                 deps[rel.from_table] = []
             deps[rel.from_table].append(rel.to_table)
-        
-        # Topological sort
+
+        # Topological sort with cycle detection
         order = []
         visited = set()
-        
+        in_stack = set()
+
         def visit(table: str):
             if table in visited:
                 return
-            visited.add(table)
+            if table in in_stack:
+                return  # Cycle detected - break it
+            in_stack.add(table)
             for dep in deps.get(table, []):
                 visit(dep)
+            in_stack.discard(table)
+            visited.add(table)
             order.append(table)
-        
+
         for table in deps:
             visit(table)
-        
+
         return order
     
     def _to_class_name(self, table_name: str) -> str:
