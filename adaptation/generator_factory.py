@@ -1,0 +1,515 @@
+"""Auto-create appropriate generators from discovered schema."""
+
+import re
+from typing import Dict, List, Set, Optional, Any
+from dataclasses import dataclass
+from jinja2 import Template
+
+from core.models import (
+    SchemaInfo, Table, Column, EntityType, BusinessRule,
+    GeneratorConfig, Relationship
+)
+
+
+@dataclass
+class GeneratorSet:
+    """Collection of generated Python classes and their metadata."""
+    generators: Dict[str, str]  # entity_name -> python_code
+    dependencies: Dict[str, List[str]]  # entity_name -> dependency_list
+    configs: Dict[str, GeneratorConfig]
+    fallback_generators: Dict[str, str]
+
+
+@dataclass
+class RelationshipManager:
+    """Manages foreign keys and constraints across generators."""
+    relationships: List[Relationship]
+    dependency_order: List[str]
+    reference_cache: Dict[str, List[Any]]
+
+
+class GeneratorFactory:
+    """Auto-create appropriate generators from discovered schema."""
+    
+    def __init__(self):
+        self.faker_mapping = {
+            'varchar': 'fake.text',
+            'text': 'fake.text',
+            'integer': 'fake.random_int',
+            'bigint': 'fake.random_int',
+            'decimal': 'fake.pydecimal',
+            'numeric': 'fake.pydecimal',
+            'boolean': 'fake.boolean',
+            'date': 'fake.date',
+            'timestamp': 'fake.date_time',
+            'timestamptz': 'fake.date_time_this_year',
+            'uuid': 'fake.uuid4'
+        }
+        
+        self.entity_specializations = {
+            EntityType.USER: self._create_user_generator,
+            EntityType.CUSTOMER: self._create_customer_generator,
+            EntityType.PRODUCT: self._create_product_generator,
+            EntityType.ORDER: self._create_order_generator,
+            EntityType.REVIEW: self._create_review_generator
+        }
+    
+    def create_generators_from_schema(self, schema: SchemaInfo) -> GeneratorSet:
+        """Generate Python classes for each discovered entity type."""
+        generators = {}
+        dependencies = {}
+        configs = {}
+        fallbacks = {}
+        
+        # Sort tables by dependency order
+        ordered_tables = self._sort_by_dependencies(schema.tables, schema.relationships)
+        
+        for table in ordered_tables:
+            try:
+                # Create specialized generator if entity type is recognized
+                if table.entity_type in self.entity_specializations:
+                    generator_code = self.entity_specializations[table.entity_type](table, schema)
+                else:
+                    generator_code = self._create_generic_generator(table, schema)
+                
+                generators[table.name] = generator_code
+                dependencies[table.name] = self._get_table_dependencies(table, schema)
+                configs[table.name] = self._create_generator_config(table)
+                fallbacks[table.name] = self._create_fallback_generator(table)
+                
+            except Exception:
+                # Always provide fallback
+                fallbacks[table.name] = self._create_simple_fallback(table)
+        
+        return GeneratorSet(
+            generators=generators,
+            dependencies=dependencies,
+            configs=configs,
+            fallback_generators=fallbacks
+        )
+    
+    def build_relationship_handlers(self, relationships: List[Relationship]) -> RelationshipManager:
+        """Create foreign key and constraint management system."""
+        dependency_order = self._calculate_dependency_order(relationships)
+        
+        return RelationshipManager(
+            relationships=relationships,
+            dependency_order=dependency_order,
+            reference_cache={}
+        )
+    
+    def _sort_by_dependencies(self, tables: List[Table], relationships: List[Relationship]) -> List[Table]:
+        """Sort tables to generate independent entities first."""
+        table_deps = {}
+        for table in tables:
+            deps = [rel.to_table for rel in relationships if rel.from_table == table.name]
+            table_deps[table.name] = deps
+        
+        # Simple topological sort
+        sorted_names = []
+        visited = set()
+        
+        def visit(name: str):
+            if name in visited or name not in table_deps:
+                return
+            visited.add(name)
+            for dep in table_deps[name]:
+                visit(dep)
+            sorted_names.append(name)
+        
+        for table in tables:
+            visit(table.name)
+        
+        # Return tables in sorted order
+        table_map = {t.name: t for t in tables}
+        return [table_map[name] for name in sorted_names if name in table_map]
+    
+    def _create_user_generator(self, table: Table, schema: SchemaInfo) -> str:
+        """Create specialized user/customer generator."""
+        template = Template('''
+from faker import Faker
+from typing import Dict, Any, Optional
+import random
+
+fake = Faker()
+
+class {{ class_name }}Generator:
+    """Generated {{ entity_type }} data generator."""
+    
+    def __init__(self):
+        self.fake = Faker()
+        self._generated_emails = set()
+    
+    def generate(self, count: int = 1) -> list[dict]:
+        """Generate {{ entity_type }} records."""
+        records = []
+        for _ in range(count):
+            record = {
+{%- for column in columns %}
+                '{{ column.name }}': {{ column.generator }},
+{%- endfor %}
+            }
+            records.append(record)
+        return records
+    
+    def _unique_email(self) -> str:
+        """Generate unique email address."""
+        while True:
+            email = self.fake.email()
+            if email not in self._generated_emails:
+                self._generated_emails.add(email)
+                return email
+''')
+        
+        columns = []
+        for col in table.columns:
+            if col.is_primary_key and 'id' in col.name.lower():
+                gen = f"self.fake.uuid4()"
+            elif 'email' in col.name.lower():
+                gen = f"self._unique_email()"
+            elif 'name' in col.name.lower():
+                gen = f"self.fake.name()"
+            elif 'phone' in col.name.lower():
+                gen = f"self.fake.phone_number()"
+            else:
+                gen = self._get_column_generator(col)
+            
+            columns.append({'name': col.name, 'generator': gen})
+        
+        return template.render(
+            class_name=self._to_class_name(table.name),
+            entity_type=table.entity_type.value,
+            columns=columns
+        )
+    
+    def _create_product_generator(self, table: Table, schema: SchemaInfo) -> str:
+        """Create specialized product generator."""
+        template = Template('''
+from faker import Faker
+from typing import Dict, Any, Optional
+import random
+
+class {{ class_name }}Generator:
+    """Generated {{ entity_type }} data generator."""
+    
+    def __init__(self):
+        self.fake = Faker()
+        self.categories = ['Electronics', 'Clothing', 'Home', 'Sports', 'Books']
+    
+    def generate(self, count: int = 1) -> list[dict]:
+        """Generate {{ entity_type }} records."""
+        records = []
+        for _ in range(count):
+            record = {
+{%- for column in columns %}
+                '{{ column.name }}': {{ column.generator }},
+{%- endfor %}
+            }
+            records.append(record)
+        return records
+''')
+        
+        columns = []
+        for col in table.columns:
+            if 'name' in col.name.lower() or 'title' in col.name.lower():
+                gen = f"self.fake.catch_phrase()"
+            elif 'price' in col.name.lower():
+                gen = f"round(random.uniform(10, 1000), 2)"
+            elif 'category' in col.name.lower():
+                gen = f"random.choice(self.categories)"
+            elif 'description' in col.name.lower():
+                gen = f"self.fake.text(max_nb_chars=200)"
+            else:
+                gen = self._get_column_generator(col)
+            
+            columns.append({'name': col.name, 'generator': gen})
+        
+        return template.render(
+            class_name=self._to_class_name(table.name),
+            entity_type=table.entity_type.value,
+            columns=columns
+        )
+    
+    def _create_order_generator(self, table: Table, schema: SchemaInfo) -> str:
+        """Create specialized order generator with dependencies."""
+        template = Template('''
+from faker import Faker
+from typing import Dict, Any, Optional, List
+import random
+from datetime import datetime, timedelta
+
+class {{ class_name }}Generator:
+    """Generated {{ entity_type }} data generator with dependencies."""
+    
+    def __init__(self, reference_data: Dict[str, List[Any]] = None):
+        self.fake = Faker()
+        self.reference_data = reference_data or {}
+        self.statuses = ['pending', 'processing', 'shipped', 'delivered', 'cancelled']
+    
+    def generate(self, count: int = 1) -> list[dict]:
+        """Generate {{ entity_type }} records."""
+        records = []
+        for _ in range(count):
+            record = {
+{%- for column in columns %}
+                '{{ column.name }}': {{ column.generator }},
+{%- endfor %}
+            }
+            records.append(record)
+        return records
+    
+    def _get_reference_id(self, table_name: str) -> Any:
+        """Get random ID from reference table."""
+        if table_name in self.reference_data and self.reference_data[table_name]:
+            return random.choice(self.reference_data[table_name])
+        return self.fake.uuid4()  # Fallback
+''')
+        
+        columns = []
+        for col in table.columns:
+            if col.is_foreign_key:
+                # Try to infer referenced table from column name
+                ref_table = self._infer_reference_table(col.name)
+                gen = f"self._get_reference_id('{ref_table}')"
+            elif 'status' in col.name.lower():
+                gen = f"random.choice(self.statuses)"
+            elif 'total' in col.name.lower() or 'amount' in col.name.lower():
+                gen = f"round(random.uniform(20, 500), 2)"
+            else:
+                gen = self._get_column_generator(col)
+            
+            columns.append({'name': col.name, 'generator': gen})
+        
+        return template.render(
+            class_name=self._to_class_name(table.name),
+            entity_type=table.entity_type.value,
+            columns=columns
+        )
+    
+    def _create_customer_generator(self, table: Table, schema: SchemaInfo) -> str:
+        """Alias for user generator."""
+        return self._create_user_generator(table, schema)
+    
+    def _create_review_generator(self, table: Table, schema: SchemaInfo) -> str:
+        """Create specialized review generator."""
+        template = Template('''
+from faker import Faker
+from typing import Dict, Any, Optional
+import random
+
+class {{ class_name }}Generator:
+    """Generated {{ entity_type }} data generator."""
+    
+    def __init__(self, reference_data: Dict[str, List[Any]] = None):
+        self.fake = Faker()
+        self.reference_data = reference_data or {}
+    
+    def generate(self, count: int = 1) -> list[dict]:
+        """Generate {{ entity_type }} records."""
+        records = []
+        for _ in range(count):
+            rating = random.randint(1, 5)
+            record = {
+{%- for column in columns %}
+                '{{ column.name }}': {{ column.generator }},
+{%- endfor %}
+            }
+            records.append(record)
+        return records
+    
+    def _get_reference_id(self, table_name: str) -> Any:
+        """Get random ID from reference table."""
+        if table_name in self.reference_data and self.reference_data[table_name]:
+            return random.choice(self.reference_data[table_name])
+        return self.fake.uuid4()
+''')
+        
+        columns = []
+        for col in table.columns:
+            if col.is_foreign_key:
+                ref_table = self._infer_reference_table(col.name)
+                gen = f"self._get_reference_id('{ref_table}')"
+            elif 'rating' in col.name.lower():
+                gen = f"rating"
+            elif 'comment' in col.name.lower() or 'review' in col.name.lower():
+                gen = f"self.fake.text(max_nb_chars=300)"
+            else:
+                gen = self._get_column_generator(col)
+            
+            columns.append({'name': col.name, 'generator': gen})
+        
+        return template.render(
+            class_name=self._to_class_name(table.name),
+            entity_type=table.entity_type.value,
+            columns=columns
+        )
+    
+    def _create_generic_generator(self, table: Table, schema: SchemaInfo) -> str:
+        """Create generic generator for unknown entity types."""
+        template = Template('''
+from faker import Faker
+from typing import Dict, Any
+
+class {{ class_name }}Generator:
+    """Generated generic data generator."""
+    
+    def __init__(self):
+        self.fake = Faker()
+    
+    def generate(self, count: int = 1) -> list[dict]:
+        """Generate generic records."""
+        records = []
+        for _ in range(count):
+            record = {
+{%- for column in columns %}
+                '{{ column.name }}': {{ column.generator }},
+{%- endfor %}
+            }
+            records.append(record)
+        return records
+''')
+        
+        columns = []
+        for col in table.columns:
+            columns.append({
+                'name': col.name, 
+                'generator': self._get_column_generator(col)
+            })
+        
+        return template.render(
+            class_name=self._to_class_name(table.name),
+            columns=columns
+        )
+    
+    def _get_column_generator(self, column: Column) -> str:
+        """Map column type to appropriate Faker method."""
+        col_type = column.data_type.lower()
+        
+        # Handle specific patterns in column names
+        col_name_lower = column.name.lower()
+        
+        if 'email' in col_name_lower:
+            return 'self.fake.email()'
+        elif 'phone' in col_name_lower:
+            return 'self.fake.phone_number()'
+        elif 'name' in col_name_lower:
+            return 'self.fake.name()'
+        elif 'address' in col_name_lower:
+            return 'self.fake.address()'
+        elif 'city' in col_name_lower:
+            return 'self.fake.city()'
+        elif 'country' in col_name_lower:
+            return 'self.fake.country()'
+        elif 'url' in col_name_lower:
+            return 'self.fake.url()'
+        
+        # Map by data type
+        for db_type, faker_method in self.faker_mapping.items():
+            if db_type in col_type:
+                return faker_method + '()'
+        
+        # Default fallback
+        return 'self.fake.text(max_nb_chars=50)'
+    
+    def _create_fallback_generator(self, table: Table) -> str:
+        """Create simple fallback generator that always works."""
+        template = Template('''
+import random
+import string
+from datetime import datetime
+
+class {{ class_name }}FallbackGenerator:
+    """Simple fallback generator - always works."""
+    
+    def generate(self, count: int = 1) -> list[dict]:
+        """Generate basic records."""
+        records = []
+        for i in range(count):
+            record = {
+{%- for column in columns %}
+                '{{ column.name }}': {{ column.generator }},
+{%- endfor %}
+            }
+            records.append(record)
+        return records
+''')
+        
+        columns = []
+        for col in table.columns:
+            if col.is_primary_key:
+                gen = f"i + 1"
+            elif 'int' in col.data_type.lower():
+                gen = f"random.randint(1, 1000)"
+            elif 'bool' in col.data_type.lower():
+                gen = f"random.choice([True, False])"
+            elif 'date' in col.data_type.lower() or 'time' in col.data_type.lower():
+                gen = f"datetime.now()"
+            else:
+                gen = f"''.join(random.choices(string.ascii_letters, k=10))"
+            
+            columns.append({'name': col.name, 'generator': gen})
+        
+        return template.render(
+            class_name=self._to_class_name(table.name),
+            columns=columns
+        )
+    
+    def _create_simple_fallback(self, table: Table) -> str:
+        """Ultra-simple fallback for critical failures."""
+        return f'''
+def generate_{table.name}(count=1):
+    return [{{"id": i, "data": f"sample_{table.name}_{i}"}} for i in range(count)]
+'''
+    
+    def _get_table_dependencies(self, table: Table, schema: SchemaInfo) -> List[str]:
+        """Get list of tables this table depends on."""
+        dependencies = []
+        for rel in schema.relationships:
+            if rel.from_table == table.name:
+                dependencies.append(rel.to_table)
+        return dependencies
+    
+    def _create_generator_config(self, table: Table) -> GeneratorConfig:
+        """Create configuration for generator."""
+        return GeneratorConfig(
+            entity_type=table.entity_type,
+            table_name=table.name,
+            dependencies=[]
+        )
+    
+    def _calculate_dependency_order(self, relationships: List[Relationship]) -> List[str]:
+        """Calculate order to generate data respecting dependencies."""
+        deps = {}
+        for rel in relationships:
+            if rel.from_table not in deps:
+                deps[rel.from_table] = []
+            deps[rel.from_table].append(rel.to_table)
+        
+        # Topological sort
+        order = []
+        visited = set()
+        
+        def visit(table: str):
+            if table in visited:
+                return
+            visited.add(table)
+            for dep in deps.get(table, []):
+                visit(dep)
+            order.append(table)
+        
+        for table in deps:
+            visit(table)
+        
+        return order
+    
+    def _to_class_name(self, table_name: str) -> str:
+        """Convert table name to PascalCase class name."""
+        return ''.join(word.capitalize() for word in table_name.split('_'))
+    
+    def _infer_reference_table(self, column_name: str) -> str:
+        """Infer referenced table from foreign key column name."""
+        # Common patterns: user_id -> users, product_id -> products
+        if column_name.endswith('_id'):
+            base = column_name[:-3]
+            return base + 's' if not base.endswith('s') else base
+        return 'unknown_table'

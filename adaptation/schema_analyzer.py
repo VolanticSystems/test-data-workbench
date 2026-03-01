@@ -1,0 +1,268 @@
+"""Database schema reverse-engineering for unknown production systems."""
+
+import asyncio
+import re
+from typing import Dict, List, Optional, Tuple, Set
+from dataclasses import dataclass
+import pandas as pd
+import sqlalchemy as sa
+from sqlalchemy import text, inspect
+
+from core.models import (
+    SchemaInfo, Table, Column, Relationship, BusinessRule, 
+    EntityType, ConstraintType
+)
+
+
+class SchemaAnalyzer:
+    """Reverse-engineer any PostgreSQL e-commerce database schema."""
+    
+    def __init__(self):
+        self.entity_patterns = {
+            EntityType.USER: ['user', 'account', 'member', 'auth', 'profile'],
+            EntityType.CUSTOMER: ['customer', 'client', 'buyer', 'consumer'],
+            EntityType.PRODUCT: ['product', 'item', 'goods', 'catalog', 'sku'],
+            EntityType.ORDER: ['order', 'purchase', 'transaction', 'cart', 'checkout'],
+            EntityType.REVIEW: ['review', 'rating', 'comment', 'feedback', 'testimonial'],
+            EntityType.CATEGORY: ['category', 'tag', 'type', 'classification', 'group'],
+            EntityType.INVENTORY: ['inventory', 'stock', 'warehouse', 'supply'],
+            EntityType.PAYMENT: ['payment', 'billing', 'invoice', 'charge', 'transaction'],
+            EntityType.SHIPPING: ['shipping', 'delivery', 'fulfillment', 'address'],
+            EntityType.ANALYTICS: ['analytics', 'metrics', 'stats', 'log', 'event']
+        }
+    
+    async def analyze_production_schema(self, connection_string: str) -> SchemaInfo:
+        """Auto-discover tables, relationships, constraints, data patterns."""
+        try:
+            engine = sa.create_engine(connection_string, pool_pre_ping=True)
+            inspector = inspect(engine)
+            
+            # Get database name
+            db_name = engine.url.database or "unknown"
+            
+            # Analyze tables in parallel for speed
+            table_names = inspector.get_table_names()
+            
+            tasks = [
+                self._analyze_table(engine, inspector, table_name)
+                for table_name in table_names[:20]  # Limit for rapid analysis
+            ]
+            
+            tables = await asyncio.gather(*tasks)
+            tables = [t for t in tables if t is not None]
+            
+            # Detect relationships
+            relationships = self._detect_relationships(tables, inspector)
+            
+            # Infer business rules from sample data
+            business_rules = await self._detect_business_rules(engine, tables)
+            
+            return SchemaInfo(
+                database_name=db_name,
+                tables=tables,
+                relationships=relationships,
+                business_rules=business_rules,
+                analysis_metadata={
+                    'total_tables': len(table_names),
+                    'analyzed_tables': len(tables),
+                    'analysis_type': 'rapid_production'
+                }
+            )
+            
+        except Exception as e:
+            # Fallback to minimal schema for team safety
+            return SchemaInfo(
+                database_name="error_fallback",
+                tables=[],
+                relationships=[],
+                business_rules=[],
+                analysis_metadata={'error': str(e), 'fallback_mode': True}
+            )
+    
+    async def _analyze_table(self, engine: sa.Engine, inspector, table_name: str) -> Optional[Table]:
+        """Analyze single table structure and classify entity type."""
+        try:
+            # Get column information
+            columns_info = inspector.get_columns(table_name)
+            columns = []
+            
+            for col_info in columns_info:
+                constraints = []
+                
+                # Check constraints
+                if col_info.get('nullable') is False:
+                    constraints.append(ConstraintType.NOT_NULL)
+                
+                # Get sample values for pattern detection
+                sample_values = await self._get_sample_values(engine, table_name, col_info['name'])
+                
+                column = Column(
+                    name=col_info['name'],
+                    data_type=str(col_info['type']),
+                    nullable=col_info.get('nullable', True),
+                    default=col_info.get('default'),
+                    constraints=constraints,
+                    sample_values=sample_values
+                )
+                columns.append(column)
+            
+            # Add primary key constraints
+            pk_constraint = inspector.get_pk_constraint(table_name)
+            if pk_constraint and pk_constraint['constrained_columns']:
+                for col_name in pk_constraint['constrained_columns']:
+                    for column in columns:
+                        if column.name == col_name:
+                            column.constraints.append(ConstraintType.PRIMARY_KEY)
+            
+            # Add foreign key constraints  
+            fk_constraints = inspector.get_foreign_keys(table_name)
+            for fk in fk_constraints:
+                for col_name in fk['constrained_columns']:
+                    for column in columns:
+                        if column.name == col_name:
+                            column.constraints.append(ConstraintType.FOREIGN_KEY)
+            
+            # Get row count estimate
+            row_count = await self._estimate_row_count(engine, table_name)
+            
+            # Classify entity type
+            entity_type = self.identify_entity_types([table_name])[table_name]
+            
+            return Table(
+                name=table_name,
+                columns=columns,
+                row_count=row_count,
+                entity_type=entity_type
+            )
+            
+        except Exception:
+            return None
+    
+    async def _get_sample_values(self, engine: sa.Engine, table_name: str, 
+                                column_name: str, limit: int = 10) -> List:
+        """Get sample column values for pattern detection."""
+        try:
+            with engine.connect() as conn:
+                query = text(f'SELECT DISTINCT "{column_name}" FROM "{table_name}" LIMIT {limit}')
+                result = conn.execute(query)
+                return [row[0] for row in result if row[0] is not None]
+        except Exception:
+            return []
+    
+    async def _estimate_row_count(self, engine: sa.Engine, table_name: str) -> int:
+        """Fast row count estimate."""
+        try:
+            with engine.connect() as conn:
+                # Use EXPLAIN for fast estimate on large tables
+                query = text(f'SELECT COUNT(*) FROM "{table_name}" LIMIT 1000')
+                result = conn.execute(query)
+                return result.scalar() or 0
+        except Exception:
+            return 0
+    
+    def identify_entity_types(self, table_names: List[str]) -> Dict[str, EntityType]:
+        """Classify tables as users, products, orders, reviews, etc."""
+        classifications = {}
+        
+        for table_name in table_names:
+            table_lower = table_name.lower()
+            best_match = EntityType.UNKNOWN
+            max_score = 0
+            
+            for entity_type, patterns in self.entity_patterns.items():
+                score = 0
+                for pattern in patterns:
+                    if pattern in table_lower:
+                        score += len(pattern) / len(table_lower)
+                
+                if score > max_score:
+                    max_score = score
+                    best_match = entity_type
+            
+            classifications[table_name] = best_match
+        
+        return classifications
+    
+    def _detect_relationships(self, tables: List[Table], inspector) -> List[Relationship]:
+        """Detect table relationships from foreign keys and naming patterns."""
+        relationships = []
+        
+        for table in tables:
+            try:
+                fk_constraints = inspector.get_foreign_keys(table.name)
+                
+                for fk in fk_constraints:
+                    if fk['constrained_columns'] and fk['referred_columns']:
+                        relationship = Relationship(
+                            from_table=table.name,
+                            to_table=fk['referred_table'],
+                            from_column=fk['constrained_columns'][0],
+                            to_column=fk['referred_columns'][0],
+                            relationship_type="many_to_one",
+                            strength=0.9  # High confidence for explicit FKs
+                        )
+                        relationships.append(relationship)
+                        
+            except Exception:
+                continue
+        
+        return relationships
+    
+    async def _detect_business_rules(self, engine: sa.Engine, tables: List[Table]) -> List[BusinessRule]:
+        """Infer constraints and patterns from existing data."""
+        rules = []
+        
+        for table in tables[:5]:  # Limit for rapid analysis
+            try:
+                # Sample data for pattern detection
+                with engine.connect() as conn:
+                    query = text(f'SELECT * FROM "{table.name}" LIMIT 100')
+                    df = pd.read_sql(query, conn)
+                    
+                    if not df.empty:
+                        rules.extend(self._analyze_data_patterns(table, df))
+                        
+            except Exception:
+                continue
+        
+        return rules
+    
+    def _analyze_data_patterns(self, table: Table, df: pd.DataFrame) -> List[BusinessRule]:
+        """Analyze DataFrame to detect business rules."""
+        rules = []
+        
+        for column in df.columns:
+            col_data = df[column].dropna()
+            if len(col_data) < 10:
+                continue
+                
+            # Email pattern detection
+            if any(re.match(r'^[\w\.-]+@[\w\.-]+\.\w+$', str(val)) for val in col_data.head()):
+                rules.append(BusinessRule.create(
+                    f"Column {column} contains email addresses",
+                    "format",
+                    [column],
+                    confidence=0.9
+                ))
+            
+            # Phone pattern detection
+            if any(re.match(r'[\+]?[\d\s\-\(\)]{10,}', str(val)) for val in col_data.head()):
+                rules.append(BusinessRule.create(
+                    f"Column {column} contains phone numbers",
+                    "format",
+                    [column],
+                    confidence=0.8
+                ))
+            
+            # Numeric range detection
+            if df[column].dtype in ['int64', 'float64']:
+                min_val, max_val = col_data.min(), col_data.max()
+                if min_val >= 0 and max_val <= 100:
+                    rules.append(BusinessRule.create(
+                        f"Column {column} appears to be percentage/rating (0-100)",
+                        "range",
+                        [column],
+                        confidence=0.7
+                    ))
+        
+        return rules
