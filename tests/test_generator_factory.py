@@ -1,8 +1,8 @@
 """Tests for adaptation.generator_factory."""
 
 import pytest
-from adaptation.generator_factory import GeneratorFactory, GeneratorSet
-from core.models import (
+from test_data_workbench.adaptation.generator_factory import GeneratorFactory, GeneratorSet
+from test_data_workbench.core.models import (
     SchemaInfo, Table, Column, Relationship, EntityType, ConstraintType,
     GeneratorConfig,
 )

@@ -1,7 +1,7 @@
 """Tests for core.feature_flags."""
 
 import pytest
-from core.feature_flags import FeatureFlags
+from test_data_workbench.core.feature_flags import FeatureFlags
 
 
 class TestFeatureFlags:

@@ -4,10 +4,10 @@ import pytest
 import tempfile
 from pathlib import Path
 
-from core.validators import (
+from test_data_workbench.core.validators import (
     SchemaValidator, GeneratorValidator, TeamContributionValidator, QualityGate,
 )
-from core.models import (
+from test_data_workbench.core.models import (
     SchemaInfo, Table, Column, EntityType, ConstraintType,
     BusinessRule, ValidationResult,
 )

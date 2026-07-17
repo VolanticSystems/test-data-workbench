@@ -12,10 +12,7 @@ from rich.panel import Panel
 from rich.live import Live
 from rich.table import Table
 
-# Add project root to path
-sys.path.insert(0, str(Path(__file__).parent.parent))
-
-from adaptation.rapid_deployment import RapidAdapter
+from test_data_workbench.adaptation.rapid_deployment import RapidAdapter
 
 console = Console()
 

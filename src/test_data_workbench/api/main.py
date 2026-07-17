@@ -25,8 +25,8 @@ async def lifespan(app: FastAPI):
     logging.info("🚀 V4 Adaptive Framework API starting up")
     
     # Initialize core systems
-    from core.feature_flags import FeatureFlags
-    from core.defensive_manager import DefensiveGeneratorManager
+    from test_data_workbench.core.feature_flags import FeatureFlags
+    from test_data_workbench.core.defensive_manager import DefensiveGeneratorManager
     
     app.state.feature_flags = FeatureFlags()
     app.state.defensive_manager = DefensiveGeneratorManager(app.state.feature_flags)

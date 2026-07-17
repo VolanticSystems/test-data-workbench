@@ -3,8 +3,8 @@
 import pytest
 import yaml
 
-from adaptation.config_builder import ConfigurationBuilder
-from core.models import SchemaInfo, Table, Column, EntityType, ConstraintType
+from test_data_workbench.adaptation.config_builder import ConfigurationBuilder
+from test_data_workbench.core.models import SchemaInfo, Table, Column, EntityType, ConstraintType
 
 
 class TestConfigurationBuilder:

@@ -5,7 +5,7 @@ from fastapi import APIRouter, HTTPException, BackgroundTasks
 from typing import Dict, Any
 
 from ..models import SchemaAnalysisRequest, SchemaAnalysisResponse
-from adaptation.schema_analyzer import SchemaAnalyzer
+from test_data_workbench.adaptation.schema_analyzer import SchemaAnalyzer
 
 router = APIRouter()
 logger = logging.getLogger(__name__)

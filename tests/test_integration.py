@@ -6,15 +6,15 @@ import tempfile
 from pathlib import Path
 from unittest.mock import MagicMock
 
-from core.models import SchemaInfo, Table, Column, EntityType
-from adaptation.schema_analyzer import SchemaAnalyzer
-from adaptation.generator_factory import GeneratorFactory
-from adaptation.config_builder import ConfigurationBuilder
-from adaptation.rapid_deployment import RapidAdapter
-from core.defensive_manager import DefensiveGeneratorManager
-from core.template_generator import TeamTemplateGenerator
-from core.validators import TeamContributionValidator
-from core.demo_coordinator import DemoCoordinator
+from test_data_workbench.core.models import SchemaInfo, Table, Column, EntityType
+from test_data_workbench.adaptation.schema_analyzer import SchemaAnalyzer
+from test_data_workbench.adaptation.generator_factory import GeneratorFactory
+from test_data_workbench.adaptation.config_builder import ConfigurationBuilder
+from test_data_workbench.adaptation.rapid_deployment import RapidAdapter
+from test_data_workbench.core.defensive_manager import DefensiveGeneratorManager
+from test_data_workbench.core.template_generator import TeamTemplateGenerator
+from test_data_workbench.core.validators import TeamContributionValidator
+from test_data_workbench.core.demo_coordinator import DemoCoordinator
 
 
 class TestV4Integration:

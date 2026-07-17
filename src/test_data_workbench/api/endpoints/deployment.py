@@ -6,7 +6,7 @@ from fastapi import APIRouter, HTTPException, BackgroundTasks
 from typing import Dict, Any
 
 from ..models import RapidDeploymentRequest, RapidDeploymentResponse
-from adaptation.rapid_deployment import RapidAdapter
+from test_data_workbench.adaptation.rapid_deployment import RapidAdapter
 
 router = APIRouter()
 logger = logging.getLogger(__name__)

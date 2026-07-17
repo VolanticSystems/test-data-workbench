@@ -9,8 +9,8 @@ import logging
 from .schema_analyzer import SchemaAnalyzer
 from .generator_factory import GeneratorFactory  
 from .config_builder import ConfigurationBuilder
-from core.models import AdaptationResult, SchemaInfo
-from core.template_generator import TeamTemplateGenerator
+from test_data_workbench.core.models import AdaptationResult, SchemaInfo
+from test_data_workbench.core.template_generator import TeamTemplateGenerator
 
 
 class RapidAdapter:
@@ -276,7 +276,7 @@ constraints:
     
     def _create_demo_schema(self) -> SchemaInfo:
         """Create demo schema for fallback/demo purposes."""
-        from core.models import Table, Column, EntityType, ConstraintType
+        from test_data_workbench.core.models import Table, Column, EntityType, ConstraintType
         
         # Create sample tables for e-commerce demo
         tables = []

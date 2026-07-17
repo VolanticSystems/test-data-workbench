@@ -4,8 +4,8 @@ import pytest
 import tempfile
 from pathlib import Path
 
-from adaptation.rapid_deployment import RapidAdapter
-from core.models import SchemaInfo, EntityType
+from test_data_workbench.adaptation.rapid_deployment import RapidAdapter
+from test_data_workbench.core.models import SchemaInfo, EntityType
 
 
 class TestRapidAdapter:

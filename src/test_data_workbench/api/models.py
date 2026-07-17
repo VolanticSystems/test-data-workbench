@@ -3,7 +3,7 @@
 from pydantic import BaseModel, ConfigDict, Field
 from typing import Dict, List, Any, Optional
 from datetime import datetime
-from core.models import EntityType
+from test_data_workbench.core.models import EntityType
 
 
 class DatabaseConnection(BaseModel):

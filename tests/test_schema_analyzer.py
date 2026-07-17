@@ -1,8 +1,8 @@
 """Tests for adaptation.schema_analyzer."""
 
 import pytest
-from adaptation.schema_analyzer import SchemaAnalyzer
-from core.models import EntityType
+from test_data_workbench.adaptation.schema_analyzer import SchemaAnalyzer
+from test_data_workbench.core.models import EntityType
 
 
 class TestSchemaAnalyzerEntityClassification:
@@ -117,7 +117,7 @@ class TestSchemaAnalyzerDataPatterns:
 
     def test_email_pattern_detected(self, analyzer):
         import pandas as pd
-        from core.models import Table, Column
+        from test_data_workbench.core.models import Table, Column
 
         table = Table("users", [Column("email", "varchar(100)")])
         df = pd.DataFrame({
@@ -128,7 +128,7 @@ class TestSchemaAnalyzerDataPatterns:
 
     def test_numeric_range_detected(self, analyzer):
         import pandas as pd
-        from core.models import Table, Column
+        from test_data_workbench.core.models import Table, Column
 
         table = Table("ratings", [Column("score", "integer")])
         df = pd.DataFrame({"score": list(range(0, 101, 5))})
@@ -137,7 +137,7 @@ class TestSchemaAnalyzerDataPatterns:
 
     def test_small_dataset_skipped(self, analyzer):
         import pandas as pd
-        from core.models import Table, Column
+        from test_data_workbench.core.models import Table, Column
 
         table = Table("tiny", [Column("val", "integer")])
         df = pd.DataFrame({"val": [1, 2, 3]})  # fewer than 10

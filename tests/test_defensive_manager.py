@@ -3,11 +3,11 @@
 import pytest
 from unittest.mock import MagicMock
 
-from core.defensive_manager import (
+from test_data_workbench.core.defensive_manager import (
     DefensiveGeneratorManager, GeneratorResult, GeneratorInfo,
 )
-from core.feature_flags import FeatureFlags
-from core.models import EntityType
+from test_data_workbench.core.feature_flags import FeatureFlags
+from test_data_workbench.core.models import EntityType
 
 
 # ---------------------------------------------------------------------------

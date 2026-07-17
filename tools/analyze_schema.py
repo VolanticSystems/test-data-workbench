@@ -11,11 +11,8 @@ from rich.table import Table
 from rich.progress import Progress, SpinnerColumn, TextColumn
 from rich.panel import Panel
 
-# Add project root to path
-sys.path.insert(0, str(Path(__file__).parent.parent))
-
-from adaptation.schema_analyzer import SchemaAnalyzer
-from core.models import EntityType
+from test_data_workbench.adaptation.schema_analyzer import SchemaAnalyzer
+from test_data_workbench.core.models import EntityType
 
 console = Console()
 

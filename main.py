@@ -13,9 +13,6 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-# Add current directory to path for imports
-sys.path.insert(0, str(Path(__file__).parent))
-
 console = Console()
 
 def show_welcome():
@@ -132,7 +129,7 @@ def cmd_team_setup(member_name: str = None, skill_level: str = None):
 def cmd_start_api(host: str = "127.0.0.1", port: int = 8000):
     """Start team coordination API."""
     import uvicorn
-    from api.main import app
+    from test_data_workbench.api.main import app
     
     console.print(f"[bold magenta]🌐 STARTING API SERVER[/bold magenta]")
     console.print(f"📡 Server: http://{host}:{port}")
@@ -154,7 +151,7 @@ def cmd_run_tests():
 
 def cmd_demo_status():
     """Check demo readiness."""
-    from core.demo_coordinator import DemoCoordinator
+    from test_data_workbench.core.demo_coordinator import DemoCoordinator
     
     console.print("[bold yellow]📊 CHECKING DEMO READINESS[/bold yellow]")
     

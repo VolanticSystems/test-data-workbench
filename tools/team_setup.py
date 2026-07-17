@@ -10,10 +10,7 @@ from rich.prompt import Prompt, Confirm
 from rich.panel import Panel
 from rich.table import Table
 
-# Add project root to path
-sys.path.insert(0, str(Path(__file__).parent.parent))
-
-from core.template_generator import TeamTemplateGenerator
+from test_data_workbench.core.template_generator import TeamTemplateGenerator
 
 console = Console()
 

@@ -8,7 +8,7 @@ import pandas as pd
 import sqlalchemy as sa
 from sqlalchemy import text, inspect
 
-from core.models import (
+from test_data_workbench.core.models import (
     SchemaInfo, Table, Column, Relationship, BusinessRule, 
     EntityType, ConstraintType
 )

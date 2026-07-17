@@ -5,9 +5,9 @@ import tempfile
 import json
 from pathlib import Path
 
-from core.demo_coordinator import DemoCoordinator, DemoFeature
-from core.feature_flags import FeatureFlags
-from core.models import DemoScenario, DemoStatus
+from test_data_workbench.core.demo_coordinator import DemoCoordinator, DemoFeature
+from test_data_workbench.core.feature_flags import FeatureFlags
+from test_data_workbench.core.models import DemoScenario, DemoStatus
 
 
 class TestDemoCoordinator:

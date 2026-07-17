@@ -1,7 +1,7 @@
 """Tests for core.models data classes."""
 
 import pytest
-from core.models import (
+from test_data_workbench.core.models import (
     Column, Table, Relationship, BusinessRule, SchemaInfo,
     EntityType, ConstraintType, GeneratorConfig, ScenarioConfig,
     AdaptationResult, ValidationResult, DemoScenario, DemoStatus,

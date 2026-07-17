@@ -4,7 +4,7 @@ import yaml
 from typing import Dict, List, Any
 from faker.providers import BaseProvider
 
-from core.models import SchemaInfo, EntityType, ScenarioConfig, Table
+from test_data_workbench.core.models import SchemaInfo, EntityType, ScenarioConfig, Table
 
 
 class ConfigurationBuilder:

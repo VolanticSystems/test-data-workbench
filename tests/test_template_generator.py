@@ -2,8 +2,8 @@
 
 import pytest
 
-from core.template_generator import TeamTemplateGenerator
-from core.models import Table, Column, EntityType, ConstraintType
+from test_data_workbench.core.template_generator import TeamTemplateGenerator
+from test_data_workbench.core.models import Table, Column, EntityType, ConstraintType
 
 
 class TestTeamTemplateGenerator:

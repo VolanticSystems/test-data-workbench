@@ -11,10 +11,7 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-# Add project root to path
-sys.path.insert(0, str(Path(__file__).parent.parent))
-
-from core.models import ValidationResult
+from test_data_workbench.core.models import ValidationResult
 
 console = Console()
 

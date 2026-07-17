@@ -253,7 +253,7 @@ class DemoCoordinator:
         """Test schema analysis functionality."""
         
         try:
-            from adaptation.schema_analyzer import SchemaAnalyzer
+            from test_data_workbench.adaptation.schema_analyzer import SchemaAnalyzer
             
             # Test with demo connection
             analyzer = SchemaAnalyzer()
@@ -279,8 +279,8 @@ class DemoCoordinator:
         """Test generator creation functionality."""
         
         try:
-            from adaptation.generator_factory import GeneratorFactory
-            from core.models import Table, Column, EntityType
+            from test_data_workbench.adaptation.generator_factory import GeneratorFactory
+            from test_data_workbench.core.models import Table, Column, EntityType
             
             # Create test table
             columns = [Column("id", "integer"), Column("name", "varchar(50)")]
@@ -305,7 +305,7 @@ class DemoCoordinator:
         """Test rapid deployment timing."""
         
         try:
-            from adaptation.rapid_deployment import RapidAdapter
+            from test_data_workbench.adaptation.rapid_deployment import RapidAdapter
             
             # Just test instantiation and basic methods
             adapter = RapidAdapter()
@@ -331,7 +331,7 @@ class DemoCoordinator:
         """Test team template generation."""
         
         try:
-            from core.template_generator import TeamTemplateGenerator
+            from test_data_workbench.core.template_generator import TeamTemplateGenerator
             
             generator = TeamTemplateGenerator()
             template = generator.create_generator_template("user", skill_level="beginner")
@@ -352,7 +352,7 @@ class DemoCoordinator:
         """Test defensive system."""
         
         try:
-            from core.defensive_manager import DefensiveGeneratorManager
+            from test_data_workbench.core.defensive_manager import DefensiveGeneratorManager
             
             manager = DefensiveGeneratorManager()
             result = manager.generate_safely("unknown_entity", 1)
@@ -374,7 +374,7 @@ class DemoCoordinator:
         
         try:
             # Just test imports and basic instantiation
-            from api.main import app
+            from test_data_workbench.api.main import app
             from fastapi.testclient import TestClient
             
             client = TestClient(app)

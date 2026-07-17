@@ -5,7 +5,7 @@ from typing import Dict, List, Set, Optional, Any
 from dataclasses import dataclass
 from jinja2 import Template
 
-from core.models import (
+from test_data_workbench.core.models import (
     SchemaInfo, Table, Column, EntityType, BusinessRule,
     GeneratorConfig, Relationship
 )
