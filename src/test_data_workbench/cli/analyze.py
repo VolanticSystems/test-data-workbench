@@ -132,6 +132,17 @@ def display_table_format(schema_info: SchemaInfo) -> None:
 
     console.print(table)
 
+    if schema_info.pii_columns:
+        pii_table = Table(title="Potential PII columns (name-based heuristic)")
+        pii_table.add_column("Table", style="cyan")
+        pii_table.add_column("Column", style="magenta")
+        pii_table.add_column("Category", style="yellow")
+
+        for pii in schema_info.pii_columns:
+            pii_table.add_row(pii.table, pii.column, pii.category)
+
+        console.print(pii_table)
+
     if schema_info.relationships:
         rel_table = Table(title="Detected Relationships")
         rel_table.add_column("From Table", style="cyan")
@@ -208,6 +219,14 @@ def display_json_format(schema_info: SchemaInfo, output_file: Optional[str]) -> 
                 "affected_columns": rule.affected_columns,
             }
             for rule in schema_info.business_rules
+        ],
+        "pii_columns": [
+            {
+                "table": pii.table,
+                "column": pii.column,
+                "category": pii.category,
+            }
+            for pii in schema_info.pii_columns
         ],
     }
 

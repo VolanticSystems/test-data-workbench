@@ -103,6 +103,15 @@ class BusinessRule:
 
 
 @dataclass
+class PIIColumn:
+    """A column flagged as likely containing personally identifiable
+    information, based on a name-based heuristic (no row data needed)."""
+    table: str
+    column: str
+    category: str
+
+
+@dataclass
 class SchemaInfo:
     """Complete database schema analysis results."""
     database_name: str
@@ -110,6 +119,7 @@ class SchemaInfo:
     relationships: List[Relationship]
     business_rules: List[BusinessRule]
     analysis_metadata: Dict[str, Any] = field(default_factory=dict)
+    pii_columns: List[PIIColumn] = field(default_factory=list)
     
     @property
     def entity_types(self) -> Dict[EntityType, List[Table]]:

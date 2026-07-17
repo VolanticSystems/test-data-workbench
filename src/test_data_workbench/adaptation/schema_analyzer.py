@@ -9,9 +9,79 @@ import sqlalchemy as sa
 from sqlalchemy import text, inspect
 
 from test_data_workbench.core.models import (
-    SchemaInfo, Table, Column, Relationship, BusinessRule, 
-    EntityType, ConstraintType
+    SchemaInfo, Table, Column, Relationship, BusinessRule,
+    EntityType, ConstraintType, PIIColumn
 )
+
+
+# Column-name substrings that indicate a column likely holds personally
+# identifiable information. This is a name-only heuristic - it needs no
+# row data, so it works even when metadata_only=True skips every SQL
+# statement against table data.
+#
+# Matching is word-boundary-aware: a keyword must be its own token,
+# delimited by string start/end, an underscore, or a camelCase transition
+# (handled by _normalize_column_name below). A bare substring like "email"
+# appearing mid-word would not match. A tradeoff of this precision-first
+# approach: keywords glued together with no separator at all (e.g. a column
+# literally named "zipcode" with no underscore) won't match "zip" as a
+# bounded token; use snake_case or camelCase column names to be detected.
+#
+# Deliberate judgment calls (documented, not oversights):
+#   - bare "name" is NOT flagged - too ambiguous ("product_name" vs. a
+#     person's name); only compound person-name columns are flagged.
+#   - "username" is NOT flagged - it's an identifier/handle, not a
+#     plaintext contact detail.
+#
+# "address" is deliberately generic (street/city/zip/postal all imply a
+# physical mailing address), but English also uses "address" for other
+# concepts ("email address", "IP address"). classify_column_pii() breaks
+# such ties by preferring the longest matching keyword, so those get their
+# own explicit compound keywords ("email_address", "ip_address") to win
+# out over the shorter, more generic "address".
+PII_NAME_PATTERNS: Dict[str, List[str]] = {
+    "email": ["email", "email_address"],
+    "name": ["first_name", "last_name", "full_name"],
+    "phone": ["phone"],
+    "ssn": ["ssn", "social"],
+    "address": ["address", "street", "city", "zip", "postal"],
+    "dob": ["dob", "birth"],
+    "financial": ["credit", "card", "cvv", "iban"],
+    "ip_address": ["ip_address", "ip"],
+    "passport": ["passport"],
+    "license": ["license"],
+}
+
+
+def _normalize_column_name(name: str) -> str:
+    """Lowercase a column name and insert underscores at camelCase
+    boundaries, so word-boundary matching works regardless of the
+    naming convention the source database uses."""
+    with_boundaries = re.sub(r'(?<=[a-z0-9])(?=[A-Z])', '_', name)
+    return with_boundaries.lower()
+
+
+def classify_column_pii(column_name: str) -> Optional[str]:
+    """Return the PII category for a column name, or None if it doesn't
+    match any known heuristic. Pure name-based check - no DB access.
+
+    When a name matches keywords from more than one category (e.g.
+    "ip_address" and "email_address" both contain the bounded token
+    "address", which also belongs to the "address" category), the
+    longest - i.e. most specific - matching keyword wins, so those are
+    categorized as ip_address / email respectively rather than the more
+    generic address.
+    """
+    normalized = _normalize_column_name(column_name)
+    best_category: Optional[str] = None
+    best_keyword_length = 0
+    for category, keywords in PII_NAME_PATTERNS.items():
+        for keyword in keywords:
+            pattern = r'(?<![a-z0-9])' + re.escape(keyword) + r'(?![a-z0-9])'
+            if re.search(pattern, normalized) and len(keyword) > best_keyword_length:
+                best_category = category
+                best_keyword_length = len(keyword)
+    return best_category
 
 
 class SchemaAnalyzer:
@@ -40,7 +110,8 @@ class SchemaAnalyzer:
         get_foreign_keys) is used to describe structure. No SELECT is
         issued against any table's row data: sample values are skipped,
         row counts are left as None (unknown), and data-derived business
-        rule detection is skipped entirely.
+        rule detection is skipped entirely. PII column flagging still runs,
+        since it is a pure column-name heuristic.
         """
         try:
             engine = sa.create_engine(connection_string, pool_pre_ping=True)
@@ -66,6 +137,9 @@ class SchemaAnalyzer:
             # Infer business rules from sample data (skipped in metadata_only mode)
             business_rules = await self._detect_business_rules(engine, tables, metadata_only)
 
+            # Name-based PII flagging - structural only, safe in any mode
+            pii_columns = self._detect_pii_columns(tables)
+
             return SchemaInfo(
                 database_name=db_name,
                 tables=tables,
@@ -76,7 +150,8 @@ class SchemaAnalyzer:
                     'analyzed_tables': len(tables),
                     'analysis_type': 'rapid_production',
                     'metadata_only': metadata_only,
-                }
+                },
+                pii_columns=pii_columns,
             )
 
         except Exception as e:
@@ -226,9 +301,24 @@ class SchemaAnalyzer:
                         
             except Exception:
                 continue
-        
+
         return relationships
-    
+
+    def _detect_pii_columns(self, tables: List[Table]) -> List[PIIColumn]:
+        """Flag likely-PII columns purely from their names.
+
+        No row data is inspected, so this runs safely in metadata_only
+        mode as well as full analysis mode. See PII_NAME_PATTERNS for the
+        keyword list and documented judgment calls.
+        """
+        found = []
+        for table in tables:
+            for column in table.columns:
+                category = classify_column_pii(column.name)
+                if category is not None:
+                    found.append(PIIColumn(table=table.name, column=column.name, category=category))
+        return found
+
     async def _detect_business_rules(self, engine: sa.Engine, tables: List[Table],
                                       metadata_only: bool = False) -> List[BusinessRule]:
         """Infer constraints and patterns from existing data.
