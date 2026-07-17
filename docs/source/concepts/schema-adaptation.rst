@@ -63,15 +63,20 @@ Two further inferences ride on the structural layer:
 Known fidelity gaps
 ===================
 
-Two limits are worth stating so they are not mistaken for bugs:
+A few limits are worth stating so they are not mistaken for bugs:
 
-- **Loosely typed columns.** A column declared ``TEXT`` that happens to hold
-  timestamps is generated as text, because the declared type is what the tool
-  can see. Correcting it is a one-line edit in the generated code.
-- **Primary keys in non-specialized templates.** Tables that fall to a lower
-  ladder rung emit random-integer identifiers rather than strictly sequential
-  ones. These satisfy type and uniqueness expectations but are not contiguous.
+- **Loosely typed columns with non-obvious names.** A column whose name signals
+  a date or timestamp (``created_at``, ``*_date``) is generated as a date even
+  when it is declared ``TEXT``. A loosely typed column whose name gives no such
+  signal is generated from its declared type, so a ``TEXT`` column holding, say,
+  encoded JSON becomes text. Correcting it is a one-line edit in the generated
+  code.
+- **Arbitrary unique and composite constraints.** Uniqueness is enforced for
+  well-known columns such as ``email``, and primary keys are generated as
+  contiguous sequential integers across every template. General unique
+  constraints and composite keys are not yet enforced during generation.
 
-Both are on the roadmap under constraint fidelity, and both are the kind of gap
+These are on the roadmap under constraint fidelity, and they are the kind of gap
 the "generated code is the product" principle is designed to make trivial to
-close in the meantime.
+close in the meantime. The post-generation constraint check (see
+:doc:`architecture`) reports any that a given dataset violates.

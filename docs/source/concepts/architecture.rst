@@ -104,6 +104,16 @@ Rapid Deployment
 The orchestrator behind ``tdw deploy``. It runs analyze, factory, config, and
 templating end to end and writes the output tree, reporting timing per phase.
 
+Constraint check
+----------------
+
+After generation, a lightweight check runs the generated code over a small
+sample and verifies that the result satisfies the constraints it can discover:
+primary-key uniqueness, populated not-null columns, and foreign-key values that
+reference generated parent rows. The outcome is reported as a one-line summary
+(for example, ``Constraint check: 25 checks passed``). It is a best-effort
+verification of the output, not a gate that can block a deploy.
+
 Interfaces
 ==========
 

@@ -1,15 +1,18 @@
 # Test Data Workbench
 
 [![CI](https://github.com/VolanticSystems/test-data-workbench/actions/workflows/ci.yml/badge.svg)](https://github.com/VolanticSystems/test-data-workbench/actions/workflows/ci.yml)
+[![Docs](https://github.com/VolanticSystems/test-data-workbench/actions/workflows/docs.yml/badge.svg)](https://volanticsystems.github.io/test-data-workbench/)
 ![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)
 ![License](https://img.shields.io/badge/license-Apache--2.0-green)
-![Tests](https://img.shields.io/badge/tests-303%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-403%20passing-brightgreen)
 
 Point it at a database. Get realistic, relationally intact test data back.
 
 Test Data Workbench reflects an unknown schema, classifies what each table represents, and emits working Python generators for it: dependency-ordered, referentially consistent, and readable. The output is not a black box; it is plain generator code you can read, edit, and commit.
 
-<p align="center"><img src="docs/assets/tdw-demo.svg" alt="tdw demo: schema analysis and generator deployment against a SQLite database"></p>
+<p align="center"><img src="docs/assets/tdw-demo.svg" alt="tdw demo: schema analysis, PII flagging, and generator deployment against a SQLite database"></p>
+
+**Documentation:** https://volanticsystems.github.io/test-data-workbench/
 
 ## Quickstart
 
@@ -22,6 +25,9 @@ tdw demo --seed 42
 # Or against your own database
 tdw analyze "sqlite:///shop.db"
 tdw deploy "sqlite:///shop.db" --output ./generated --seed 42
+
+# Read structure only, never touch row data
+tdw analyze "postgresql://user:pass@host/db" --metadata-only
 ```
 
 `tdw deploy` produces a complete working set in well under a second for typical schemas:
@@ -43,6 +49,8 @@ Three decisions shape the system:
 **Degrade, never fail.** Every generation path has a four-level fallback ladder (specialized → generic → simple → minimal). An unrecognized table gets a plainer generator, not a stack trace. Failures are isolated per table and reported, not cascaded.
 
 **Determinism on demand.** `--seed` makes any run exactly reproducible: same seed, same schema, byte-identical artifacts and identical generated records. CI fixtures stay stable across machines and runs.
+
+The reasoning behind each is written up in the [documentation](https://volanticsystems.github.io/test-data-workbench/).
 
 ## Architecture
 
@@ -79,9 +87,15 @@ graph TB
 - **Defensive Manager** owns the fallback ladder and per-generator error isolation.
 - **Validators** gate generated and contributed code: AST-level syntax checks, import safety, required-method presence.
 
+After generation, a constraint check verifies the output satisfies primary-key uniqueness, not-null, and foreign-key integrity, and reports the result.
+
 ## Data access and privacy
 
-Analysis is metadata-first: structure comes from schema reflection, not your rows. For pattern detection (value ranges, email-shaped columns) the analyzer samples a bounded number of rows per table (`LIMIT 100`). A strict metadata-only mode, which never issues a single SELECT against row data, is the top item on the roadmap. Until it lands, do not point the analyzer at data you are not allowed to read.
+Analysis is metadata-first: structure comes from schema reflection, not your rows. By default the analyzer samples a bounded number of rows per table (`LIMIT 100`) to detect value patterns.
+
+Pass `--metadata-only` and the analyzer issues **zero SQL statements that read table data**: no `SELECT`, no `COUNT`, no sampling. It works from reflected structure alone. This is verified by a test that captures every executed statement and asserts none read a user table. Use it when you may see a schema's shape but not its contents.
+
+The analyzer also flags columns likely to hold personal data (email, name, address, and similar) from their names, so a schema review surfaces them. Because it is name-based, it works in metadata-only mode too. It is a checklist aid, not an authority.
 
 ## Scope, deliberately
 
@@ -91,29 +105,27 @@ Analysis is metadata-first: structure comes from schema reflection, not your row
 
 Known limits, stated plainly:
 
-- Entity classification is heuristic. Unrecognized tables still generate, just more plainly (see fallback ladder).
-- Type fidelity for loosely typed columns is a work in progress (a `TEXT` column holding timestamps generates text, not dates); generated code is deliberately easy to correct by hand.
+- Entity classification is heuristic. Unrecognized tables still generate, just more plainly (see the fallback ladder).
+- Columns whose name signals a date or timestamp are generated as dates even when loosely typed; a loosely typed column with a non-obvious name is generated as text, and generated code is deliberately easy to correct by hand.
+- Uniqueness is enforced for well-known columns (email) but not yet for arbitrary unique or composite constraints.
 - SQLite and PostgreSQL are the supported targets today. MySQL is roadmap.
 
 ## Quality
 
-- 303 tests, run on every push across Python 3.10, 3.11, and 3.12, on Linux and Windows.
-- Coverage includes execution-level tests of the generated code itself, not just compilation: every template type is generated, executed, and checked for shape, nullability, and seed determinism.
-- The suite encodes real found-the-hard-way regressions: cycle detection in dependency sorting, fallback-ladder observability, Windows tempfile semantics.
+- 403 tests, run on every push across Python 3.10, 3.11, and 3.12, on Linux and Windows, plus a PostgreSQL integration job against a real database.
+- Coverage includes execution-level tests of the generated code itself, not just compilation: every template type is generated, executed, and checked for shape, nullability, referential integrity, and seed determinism.
+- The suite encodes real found-the-hard-way regressions: cycle detection in dependency sorting, fallback-ladder observability, cross-process determinism, and Windows tempfile semantics.
 
 ## Roadmap
 
-1. Strict metadata-only analysis mode (privacy guarantee by construction)
-2. PII column flagging in analysis reports
-3. Constraint fidelity: unique/composite keys, checks, tighter type mapping
-4. Streaming generation for large volumes, flat memory
-5. MySQL support; Parquet output
-6. Full documentation site (architecture theory, technology deep-dives)
-7. PyPI release (until then, install from this repo as above)
+1. Constraint fidelity: arbitrary unique and composite keys, check constraints, tighter type mapping
+2. Streaming generation for large volumes, flat memory
+3. MySQL support; Parquet output
+4. PyPI release (until then, install from this repo as above)
 
 ## History
 
-Test Data Workbench is the third generation of a test-data tooling lineage; the first two generations were fixed-schema systems, and this one inverted the design to adapt to any schema it meets. It was built AI-accelerated with human-owned architecture; the original build prompt that seeded the system is preserved in [docs/history/](docs/history/).
+Test Data Workbench is the third generation of a test-data tooling lineage; the first two generations were fixed-schema systems, and this one inverted the design to adapt to any schema it meets. It was built AI-accelerated with human-owned architecture; the original build prompt that seeded the system is preserved in [docs/history/](docs/history/), and the full story is in the [documentation](https://volanticsystems.github.io/test-data-workbench/).
 
 ## License
 
