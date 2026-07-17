@@ -769,7 +769,7 @@ python tools/test_generator.py your_entity_name
             project_name=f"{schema_info.database_name}_testdata",
             database_name=schema_info.database_name,
             table_count=len(schema_info.tables),
-            entity_types=', '.join(set(t.entity_type.value for t in schema_info.tables)),
+            entity_types=', '.join(sorted(set(t.entity_type.value for t in schema_info.tables))),
             relationship_count=len(schema_info.relationships),
             tables=schema_info.tables[:10]  # Show first 10 tables
         )

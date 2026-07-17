@@ -140,11 +140,14 @@ fake = Faker()
 
 class {{ class_name }}Generator:
     """Generated {{ entity_type }} data generator."""
-    
-    def __init__(self):
+
+    def __init__(self, seed: Optional[int] = None):
         self.fake = Faker()
         self._generated_emails = set()
-    
+        if seed is not None:
+            Faker.seed(seed)
+            random.seed(seed)
+
     def generate(self, count: int = 1) -> list[dict]:
         """Generate {{ entity_type }} records."""
         records = []
@@ -156,7 +159,7 @@ class {{ class_name }}Generator:
             }
             records.append(record)
         return records
-    
+
     def _unique_email(self) -> str:
         """Generate unique email address."""
         while True:
@@ -196,11 +199,14 @@ import random
 
 class {{ class_name }}Generator:
     """Generated {{ entity_type }} data generator."""
-    
-    def __init__(self):
+
+    def __init__(self, seed: Optional[int] = None):
         self.fake = Faker()
         self.categories = ['Electronics', 'Clothing', 'Home', 'Sports', 'Books']
-    
+        if seed is not None:
+            Faker.seed(seed)
+            random.seed(seed)
+
     def generate(self, count: int = 1) -> list[dict]:
         """Generate {{ entity_type }} records."""
         records = []
@@ -245,12 +251,15 @@ from datetime import datetime, timedelta
 
 class {{ class_name }}Generator:
     """Generated {{ entity_type }} data generator with dependencies."""
-    
-    def __init__(self, reference_data: Dict[str, List[Any]] = None):
+
+    def __init__(self, reference_data: Dict[str, List[Any]] = None, seed: Optional[int] = None):
         self.fake = Faker()
         self.reference_data = reference_data or {}
         self.statuses = ['pending', 'processing', 'shipped', 'delivered', 'cancelled']
-    
+        if seed is not None:
+            Faker.seed(seed)
+            random.seed(seed)
+
     def generate(self, count: int = 1) -> list[dict]:
         """Generate {{ entity_type }} records."""
         records = []
@@ -304,11 +313,14 @@ import random
 
 class {{ class_name }}Generator:
     """Generated {{ entity_type }} data generator."""
-    
-    def __init__(self, reference_data: Dict[str, List[Any]] = None):
+
+    def __init__(self, reference_data: Dict[str, List[Any]] = None, seed: Optional[int] = None):
         self.fake = Faker()
         self.reference_data = reference_data or {}
-    
+        if seed is not None:
+            Faker.seed(seed)
+            random.seed(seed)
+
     def generate(self, count: int = 1) -> list[dict]:
         """Generate {{ entity_type }} records."""
         records = []
@@ -353,14 +365,18 @@ class {{ class_name }}Generator:
         """Create generic generator for unknown entity types."""
         template = Template('''
 from faker import Faker
-from typing import Dict, Any
+from typing import Dict, Any, Optional
+import random
 
 class {{ class_name }}Generator:
     """Generated generic data generator."""
-    
-    def __init__(self):
+
+    def __init__(self, seed: Optional[int] = None):
         self.fake = Faker()
-    
+        if seed is not None:
+            Faker.seed(seed)
+            random.seed(seed)
+
     def generate(self, count: int = 1) -> list[dict]:
         """Generate generic records."""
         records = []
@@ -421,11 +437,16 @@ class {{ class_name }}Generator:
         template = Template('''
 import random
 import string
-from datetime import datetime
+from datetime import datetime, timedelta
+from typing import Optional
 
 class {{ class_name }}FallbackGenerator:
     """Simple fallback generator - always works."""
-    
+
+    def __init__(self, seed: Optional[int] = None):
+        if seed is not None:
+            random.seed(seed)
+
     def generate(self, count: int = 1) -> list[dict]:
         """Generate basic records."""
         records = []
@@ -438,7 +459,7 @@ class {{ class_name }}FallbackGenerator:
             records.append(record)
         return records
 ''')
-        
+
         columns = []
         for col in table.columns:
             if col.is_primary_key:
@@ -448,10 +469,13 @@ class {{ class_name }}FallbackGenerator:
             elif 'bool' in col.data_type.lower():
                 gen = f"random.choice([True, False])"
             elif 'date' in col.data_type.lower() or 'time' in col.data_type.lower():
-                gen = f"datetime.now()"
+                # A random-but-seeded timestamp within 2024, instead of the
+                # wall-clock time - keeps generated records reproducible for
+                # a given seed instead of drifting with every run.
+                gen = f"datetime(2024, 1, 1) + timedelta(seconds=random.randint(0, 31536000))"
             else:
                 gen = f"''.join(random.choices(string.ascii_letters, k=10))"
-            
+
             columns.append({'name': col.name, 'generator': gen})
         
         return template.render(

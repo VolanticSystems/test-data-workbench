@@ -7,6 +7,8 @@ fully closed before being unlinked on Windows - we sidestep that entirely
 by using pytest's ``tmp_path`` fixture, which manages its own cleanup.
 """
 
+import filecmp
+import importlib.util
 import sqlite3
 
 import pytest
@@ -315,3 +317,119 @@ class TestTeam:
         missing = tmp_path / "does-not-exist"
         exit_code = main(["team", "--project", str(missing), "--member", "carol", "--skill", "beginner"])
         assert exit_code == 1
+
+
+# ---------------------------------------------------------------------------
+# Deterministic seeding (--seed)
+# ---------------------------------------------------------------------------
+
+def _assert_dirs_identical(dir_a, dir_b) -> None:
+    """Recursively assert two directory trees are byte-identical."""
+    comparison = filecmp.dircmp(str(dir_a), str(dir_b))
+    _assert_dircmp_clean(comparison)
+
+
+def _assert_dircmp_clean(comparison: filecmp.dircmp) -> None:
+    assert not comparison.left_only, f"Only in {comparison.left}: {comparison.left_only}"
+    assert not comparison.right_only, f"Only in {comparison.right}: {comparison.right_only}"
+    assert not comparison.diff_files, f"Differing files: {comparison.diff_files}"
+    assert not comparison.funny_files, f"Uncomparable files: {comparison.funny_files}"
+    for subdir_comparison in comparison.subdirs.values():
+        _assert_dircmp_clean(subdir_comparison)
+
+
+class TestDeterministicSeeding:
+    """Same seed, same schema => byte-identical artifacts and identical records."""
+
+    def test_deploy_same_seed_is_byte_identical(self, demo_db_conn, tmp_path):
+        out_a = tmp_path / "outA"
+        out_b = tmp_path / "outB"
+
+        exit_a = main(["deploy", demo_db_conn, "--output", str(out_a), "--seed", "42"])
+        exit_b = main(["deploy", demo_db_conn, "--output", str(out_b), "--seed", "42"])
+
+        assert exit_a == 0
+        assert exit_b == 0
+
+        # Sanity check there's real content to compare, not two empty dirs.
+        generator_files = list((out_a / "generators").glob("*.py"))
+        assert len(generator_files) > 0
+
+        _assert_dirs_identical(out_a, out_b)
+
+    def test_demo_database_rows_reproducible_with_seed(self, tmp_path):
+        db_a = tmp_path / "a.db"
+        db_b = tmp_path / "b.db"
+        build_demo_database(db_a, seed=123)
+        build_demo_database(db_b, seed=123)
+
+        def _rows(db_path):
+            conn = sqlite3.connect(str(db_path))
+            try:
+                return conn.execute(
+                    "SELECT username, email, first_name, last_name FROM users ORDER BY id"
+                ).fetchall()
+            finally:
+                conn.close()
+
+        assert _rows(db_a) == _rows(db_b)
+
+    def test_deploy_without_seed_still_succeeds(self, demo_db_conn, tmp_path):
+        """--seed is optional; unseeded deploys must keep working."""
+        out_dir = tmp_path / "unseeded"
+        exit_code = main(["deploy", demo_db_conn, "--output", str(out_dir)])
+        assert exit_code == 0
+        assert (out_dir / "config.yaml").exists()
+
+    def test_generated_generator_seed_produces_identical_records(self, demo_db_conn, tmp_path):
+        """A generated generator class, instantiated twice with the same seed,
+        must produce identical records - the core reproducibility guarantee."""
+        out_dir = tmp_path / "generated"
+        main(["deploy", demo_db_conn, "--output", str(out_dir), "--seed", "42"])
+
+        users_file = out_dir / "generators" / "users.py"
+        assert users_file.exists()
+
+        spec = importlib.util.spec_from_file_location("generated_users", users_file)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        generator_cls = module.UsersGenerator
+
+        first_run = generator_cls(seed=42).generate(10)
+        second_run = generator_cls(seed=42).generate(10)
+
+        assert first_run == second_run
+        assert len(first_run) == 10
+
+    def test_generated_generator_different_seeds_diverge(self, demo_db_conn, tmp_path):
+        """Sanity check that seeding actually changes output (not a no-op)."""
+        out_dir = tmp_path / "generated"
+        main(["deploy", demo_db_conn, "--output", str(out_dir), "--seed", "42"])
+
+        users_file = out_dir / "generators" / "users.py"
+        spec = importlib.util.spec_from_file_location("generated_users2", users_file)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        generator_cls = module.UsersGenerator
+
+        run_seed_1 = generator_cls(seed=1).generate(5)
+        run_seed_2 = generator_cls(seed=2).generate(5)
+
+        assert run_seed_1 != run_seed_2
+
+    def test_generated_generator_works_without_seed(self, demo_db_conn, tmp_path):
+        """seed is optional on generated classes; the no-arg constructor must
+        keep working exactly as it did before seeding was added."""
+        out_dir = tmp_path / "generated"
+        main(["deploy", demo_db_conn, "--output", str(out_dir)])
+
+        users_file = out_dir / "generators" / "users.py"
+        spec = importlib.util.spec_from_file_location("generated_users3", users_file)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        generator = module.UsersGenerator()
+        records = generator.generate(3)
+        assert len(records) == 3

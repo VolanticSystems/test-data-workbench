@@ -7,12 +7,13 @@ import asyncio
 import random
 import sqlite3
 from pathlib import Path
-from typing import List
+from typing import List, Optional
 
 from faker import Faker
 from rich.console import Console
 from rich.panel import Panel
 
+from ._seeding import seed_generation
 from .analyze import analyze_schema
 from .deploy import deploy as run_deploy
 
@@ -38,11 +39,17 @@ def add_subparser(subparsers: "argparse._SubParsersAction") -> argparse.Argument
         "--output", "-o", default="tdw-demo",
         help="Output directory (default: tdw-demo)",
     )
+    parser.add_argument(
+        "--seed", type=int, default=None,
+        help="Seed Python's random and Faker for deterministic, reproducible output",
+    )
     parser.set_defaults(func=_run)
     return parser
 
 
 def _run(args: argparse.Namespace) -> int:
+    seed_generation(args.seed)
+
     output_dir = Path(args.output)
     output_dir.mkdir(parents=True, exist_ok=True)
     db_path = output_dir / DEMO_DB_FILENAME
@@ -51,7 +58,7 @@ def _run(args: argparse.Namespace) -> int:
         f"Building demo database at [cyan]{db_path}[/cyan]",
         title="Demo",
     ))
-    build_demo_database(db_path)
+    build_demo_database(db_path, seed=args.seed)
     console.print("[green]Demo database ready[/green]\n")
 
     connection_string = connection_string_for(db_path)
@@ -76,17 +83,22 @@ def connection_string_for(db_path: Path) -> str:
     return f"sqlite:///{db_path.resolve().as_posix()}"
 
 
-def build_demo_database(db_path: Path) -> None:
+def build_demo_database(db_path: Path, seed: Optional[int] = None) -> None:
     """Create a small SQLite e-commerce database for the zero-setup quickstart.
 
     Tables: users, categories (self-referencing via parent_id), products,
     orders, order_items - all with plain INTEGER primary keys and foreign
     keys between them. Row counts are fixed (~20/3/30/50/120) so the schema
     is small enough to analyze and deploy against instantly.
+
+    When ``seed`` is given, Python's random module and Faker are seeded
+    before any rows are generated, so the resulting database content is
+    reproducible across runs.
     """
     if db_path.exists():
         db_path.unlink()
 
+    seed_generation(seed)
     fake = Faker()
 
     conn = sqlite3.connect(str(db_path))

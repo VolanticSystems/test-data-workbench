@@ -325,14 +325,18 @@ constraints:
         """Create emergency fallback generator."""
         return f'''
 from faker import Faker
+from typing import Optional
 import random
 
 class {table_name.title().replace('_', '')}Generator:
     """Emergency fallback generator for {table_name}."""
-    
-    def __init__(self):
+
+    def __init__(self, seed: Optional[int] = None):
         self.fake = Faker()
-    
+        if seed is not None:
+            Faker.seed(seed)
+            random.seed(seed)
+
     def generate(self, count: int = 1):
         return [
             {{

@@ -14,6 +14,8 @@ from rich.table import Table
 from test_data_workbench.adaptation.rapid_deployment import RapidAdapter
 from test_data_workbench.core.models import AdaptationResult
 
+from ._seeding import seed_generation
+
 console = Console()
 
 
@@ -31,11 +33,16 @@ def add_subparser(subparsers: "argparse._SubParsersAction") -> argparse.Argument
         "--target-time", "-t", type=int, default=90,
         help="Target time in seconds for the deployment phases (default: 90)",
     )
+    parser.add_argument(
+        "--seed", type=int, default=None,
+        help="Seed Python's random and Faker for deterministic, reproducible output",
+    )
     parser.set_defaults(func=_run)
     return parser
 
 
 def _run(args: argparse.Namespace) -> int:
+    seed_generation(args.seed)
     success = asyncio.run(deploy(args.connection, args.output, args.target_time))
     return 0 if success else 1
 

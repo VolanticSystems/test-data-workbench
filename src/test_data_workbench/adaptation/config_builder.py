@@ -100,7 +100,7 @@ class ConfigurationBuilder:
                 'description': f"Generated test data for {schema.database_name}",
                 'schema_info': {
                     'total_tables': len(schema.tables),
-                    'entity_types': list(set(t.entity_type.value for t in schema.tables)),
+                    'entity_types': sorted(set(t.entity_type.value for t in schema.tables)),
                     'has_relationships': len(schema.relationships) > 0
                 }
             },
