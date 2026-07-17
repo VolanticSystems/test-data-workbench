@@ -481,13 +481,50 @@ class {{ class_name }}Generator:
         used to decide whether to emit the counter machinery at all."""
         return any(self._needs_sequential_pk(col) for col in table.columns)
 
+    def _temporal_kind(self, column_name: str) -> Optional[str]:
+        """Classify a column NAME as temporal, independent of its declared
+        database type.
+
+        Returns ``'date'`` for date-only names (bare ``date``, or a
+        ``*_date`` suffix like ``birth_date``), ``'datetime'`` for names
+        implying a timestamp (``*_at`` such as ``created_at``/
+        ``updated_at``/``deleted_at``, or bare ``timestamp``/
+        ``datetime``), and ``None`` when the name doesn't match a
+        well-known temporal pattern.
+
+        Deliberately conservative and suffix/token based (not a bare
+        substring check) so that e.g. ``update_flag`` or ``validated``
+        - which contain "date" as a substring - are not misclassified.
+        """
+        name = column_name.lower()
+        if name in ('timestamp', 'datetime'):
+            return 'datetime'
+        if 'timestamp' in name or 'datetime' in name:
+            return 'datetime'
+        if name == 'date':
+            return 'date'
+
+        tokens = [t for t in re.split(r'[_\-]+', name) if t]
+        if not tokens:
+            return None
+        if tokens[-1] == 'at':
+            return 'datetime'
+        if tokens[-1] == 'date':
+            return 'date'
+        return None
+
+    def _temporal_generator_for(self, column_name: str) -> str:
+        """Faker call for a name-detected temporal column."""
+        kind = self._temporal_kind(column_name)
+        return 'self.fake.date()' if kind == 'date' else 'self.fake.date_time()'
+
     def _get_column_generator(self, column: Column) -> str:
         """Map column type to appropriate Faker method."""
         col_type = column.data_type.lower()
-        
+
         # Handle specific patterns in column names
         col_name_lower = column.name.lower()
-        
+
         if 'email' in col_name_lower:
             return 'self.fake.email()'
         elif 'phone' in col_name_lower:
@@ -502,13 +539,23 @@ class {{ class_name }}Generator:
             return 'self.fake.country()'
         elif 'url' in col_name_lower:
             return 'self.fake.url()'
-        
+
         # Map by data type
         for db_type, faker_method in self.faker_mapping.items():
             if db_type in col_type:
+                # A generic textual type can't tell us whether this is
+                # really a timestamp - SQLite in particular stores dates
+                # with TEXT affinity. Defer to name-based detection before
+                # accepting the generic varchar/text mapping.
+                if db_type in ('varchar', 'text') and self._temporal_kind(column.name):
+                    return self._temporal_generator_for(column.name)
                 return faker_method + '()'
-        
-        # Default fallback
+
+        # Default fallback - also check name-based temporal detection
+        # before generating lorem-ipsum text for a column the type map
+        # didn't recognize at all.
+        if self._temporal_kind(column.name):
+            return self._temporal_generator_for(column.name)
         return 'self.fake.text(max_nb_chars=50)'
     
     def _create_fallback_generator(self, table: Table) -> str:
@@ -557,10 +604,13 @@ class {{ class_name }}FallbackGenerator:
                 gen = f"random.randint(1, 1000)"
             elif 'bool' in col.data_type.lower():
                 gen = f"random.choice([True, False])"
-            elif 'date' in col.data_type.lower() or 'time' in col.data_type.lower():
+            elif 'date' in col.data_type.lower() or 'time' in col.data_type.lower() or self._temporal_kind(col.name):
                 # A random-but-seeded timestamp within 2024, instead of the
                 # wall-clock time - keeps generated records reproducible for
-                # a given seed instead of drifting with every run.
+                # a given seed instead of drifting with every run. Also
+                # catches name-detected temporal columns (created_at, etc.)
+                # declared with a generic string type, which would otherwise
+                # fall through to the random-letters branch below.
                 gen = f"datetime(2024, 1, 1) + timedelta(seconds=random.randint(0, 31536000))"
             else:
                 gen = f"''.join(random.choices(string.ascii_letters, k=10))"

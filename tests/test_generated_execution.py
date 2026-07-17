@@ -16,6 +16,8 @@ call ``generate()``, with and without a seed, so a regression of this kind
 fails a test instead of shipping.
 """
 
+from datetime import date, datetime
+
 import pytest
 
 from test_data_workbench.adaptation.generator_factory import GeneratorFactory
@@ -312,3 +314,105 @@ class TestSequentialPrimaryKeys:
         generator_cls = _load_generator_class(code)
 
         _assert_seed_determinism(generator_cls)
+
+
+# ---------------------------------------------------------------------------
+# Name-based temporal detection
+# ---------------------------------------------------------------------------
+#
+# A column NAME that reads as a timestamp (created_at, updated_at, *_at,
+# *_date, date, timestamp, datetime) should generate a real date/datetime
+# value even when the declared column type is a generic string (TEXT/
+# VARCHAR) - which is exactly what SQLite uses for timestamp columns in
+# practice. Before this, such columns fell through to the generic
+# text/varchar Faker mapping and got lorem-ipsum prose instead of a date.
+# Non-temporal names that merely happen to contain "date" as a substring
+# (e.g. "update_flag") must NOT be misdetected.
+
+class TestNameBasedTemporalDetection:
+
+    @pytest.fixture
+    def factory(self):
+        return GeneratorFactory()
+
+    @pytest.fixture
+    def text_temporal_table(self):
+        """TEXT-typed columns that should be detected as temporal by
+        name, plus a deliberately similar-looking non-temporal name
+        ('update_flag', which contains the substring "date") that must
+        NOT be misdetected."""
+        return Table(
+            name="events",
+            columns=[
+                Column("id", "integer", False, constraints=[ConstraintType.PRIMARY_KEY]),
+                Column("label", "TEXT", False),
+                Column("created_at", "TEXT", False),
+                Column("updated_at", "TEXT", True),
+                Column("deleted_at", "TEXT", True),
+                Column("event_date", "TEXT", True),
+                Column("update_flag", "TEXT", False),
+            ],
+            row_count=50,
+            entity_type=EntityType.UNKNOWN,
+        )
+
+    def _assert_parses_as_date_or_datetime(self, value, column_name):
+        if isinstance(value, (datetime, date)):
+            return
+        assert isinstance(value, str), (
+            f"{column_name} was neither a date object nor a string: {value!r}"
+        )
+        try:
+            datetime.fromisoformat(value)
+        except ValueError:
+            pytest.fail(f"{column_name} value did not parse as a date/datetime: {value!r}")
+
+    def test_generic_template_text_created_at_is_a_real_date(self, factory, text_temporal_table):
+        schema = SchemaInfo("test", [text_temporal_table], [], [])
+        code = factory.create_generators_from_schema(schema).generators["events"]
+        generator_cls = _load_generator_class(code)
+
+        records = generator_cls(seed=7).generate(10)
+        for record in records:
+            for col_name in ("created_at", "updated_at", "deleted_at", "event_date"):
+                if record.get(col_name) is not None:
+                    self._assert_parses_as_date_or_datetime(record[col_name], col_name)
+
+    def test_fallback_template_text_created_at_is_a_real_date(self, factory, text_temporal_table):
+        code = factory._create_fallback_generator(text_temporal_table)
+        generator_cls = _load_generator_class(code)
+
+        records = generator_cls(seed=7).generate(10)
+        for record in records:
+            for col_name in ("created_at", "updated_at", "deleted_at", "event_date"):
+                self._assert_parses_as_date_or_datetime(record[col_name], col_name)
+
+    def test_similar_but_non_temporal_name_not_misdetected(self, factory, text_temporal_table):
+        """'update_flag' contains the substring "date" (up-DATE) but is
+        not a temporal column - it must keep generating text, not a
+        parseable date."""
+        schema = SchemaInfo("test", [text_temporal_table], [], [])
+        code = factory.create_generators_from_schema(schema).generators["events"]
+        generator_cls = _load_generator_class(code)
+
+        records = generator_cls(seed=7).generate(10)
+        for record in records:
+            assert isinstance(record["update_flag"], str)
+            with pytest.raises(ValueError):
+                datetime.fromisoformat(record["update_flag"])
+
+    def test_temporal_detection_is_seed_deterministic(self, factory, text_temporal_table):
+        schema = SchemaInfo("test", [text_temporal_table], [], [])
+        code = factory.create_generators_from_schema(schema).generators["events"]
+        generator_cls = _load_generator_class(code)
+
+        _assert_seed_determinism(generator_cls)
+
+    def test_well_typed_timestamp_column_unaffected(self, factory, user_table):
+        """A column already correctly typed as 'timestamp' (not a
+        generic string) keeps using the type-based mapping - name
+        detection only overrides the generic text/varchar/unrecognized
+        cases, per user_table's 'created_at' column (type='timestamp')."""
+        schema = SchemaInfo("test", [user_table], [], [])
+        code = factory.create_generators_from_schema(schema).generators["users"]
+        assert "self.fake.date_time()" in code
