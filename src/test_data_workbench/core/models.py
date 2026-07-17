@@ -67,7 +67,7 @@ class Table:
     """Database table metadata."""
     name: str
     columns: List[Column]
-    row_count: int = 0
+    row_count: Optional[int] = 0
     entity_type: EntityType = EntityType.UNKNOWN
     relationships: List[Relationship] = field(default_factory=list)
     

@@ -21,23 +21,28 @@ class RapidAdapter:
         self.start_time = 0
         self.phase_times = {}
         
-    async def analyze_and_adapt(self, production_connection: str, 
-                               output_dir: str = "generated") -> AdaptationResult:
+    async def analyze_and_adapt(self, production_connection: str,
+                               output_dir: str = "generated",
+                               metadata_only: bool = False) -> AdaptationResult:
         """
         Complete analysis and generator creation workflow.
-        
+
         Target: Complete in 90 seconds
         - Schema discovery: 30 seconds
-        - Generator creation: 30 seconds  
+        - Generator creation: 30 seconds
         - Template generation: 30 seconds
+
+        metadata_only=True passes through to schema discovery: structure
+        is reflected via the SQLAlchemy inspector only, with zero SQL
+        issued against table row data.
         """
         self.start_time = time.time()
         output_path = Path(output_dir)
         output_path.mkdir(exist_ok=True)
-        
+
         try:
             # Phase 1: Schema Discovery (30 seconds)
-            schema_info = await self._phase_1_schema_discovery(production_connection)
+            schema_info = await self._phase_1_schema_discovery(production_connection, metadata_only)
             
             # Phase 2: Generator Creation (30 seconds)
             generated_code = await self._phase_2_generator_creation(schema_info)
@@ -71,14 +76,15 @@ class RapidAdapter:
             # Return fallback result
             return await self._create_fallback_result(output_path, error_msg)
     
-    async def _phase_1_schema_discovery(self, connection_string: str) -> SchemaInfo:
+    async def _phase_1_schema_discovery(self, connection_string: str,
+                                         metadata_only: bool = False) -> SchemaInfo:
         """Phase 1: Rapid schema analysis - target 30 seconds."""
         phase_start = time.time()
         self.logger.info("🔍 Phase 1: Schema Discovery (30s target)")
-        
+
         try:
             analyzer = SchemaAnalyzer()
-            schema_info = await analyzer.analyze_production_schema(connection_string)
+            schema_info = await analyzer.analyze_production_schema(connection_string, metadata_only=metadata_only)
             
             if not schema_info.tables:
                 # Quick fallback schema for demo purposes

@@ -37,22 +37,34 @@ def add_subparser(subparsers: "argparse._SubParsersAction") -> argparse.Argument
         "--seed", type=int, default=None,
         help="Seed Python's random and Faker for deterministic, reproducible output",
     )
+    parser.add_argument(
+        "--metadata-only",
+        action="store_true",
+        help=(
+            "Reflect table structure only (columns, keys, types) via SQLAlchemy "
+            "inspection - issue zero SQL statements against table row data during "
+            "schema discovery. Row counts are reported as unknown."
+        ),
+    )
     parser.set_defaults(func=_run)
     return parser
 
 
 def _run(args: argparse.Namespace) -> int:
     seed_generation(args.seed)
-    success = asyncio.run(deploy(args.connection, args.output, args.target_time))
+    success = asyncio.run(deploy(args.connection, args.output, args.target_time, args.metadata_only))
     return 0 if success else 1
 
 
-async def deploy(connection_string: str, output_dir: str, target_time: int = 90) -> bool:
+async def deploy(connection_string: str, output_dir: str, target_time: int = 90,
+                  metadata_only: bool = False) -> bool:
     """Run the full analyze -> generate -> template pipeline with live progress."""
 
+    mode_line = "\n[yellow]Mode:[/yellow] metadata-only (no row data accessed)" if metadata_only else ""
     console.print(Panel(
         f"[yellow]Target time:[/yellow] {target_time}s\n"
-        f"[cyan]Output directory:[/cyan] {output_dir}",
+        f"[cyan]Output directory:[/cyan] {output_dir}"
+        f"{mode_line}",
         title="Deployment",
     ))
 
@@ -89,7 +101,9 @@ async def deploy(connection_string: str, output_dir: str, target_time: int = 90)
             phases["Schema Discovery"]["status"] = "running"
             live.update(render_phase_table(time.time() - start_time))
 
-            result: AdaptationResult = await adapter.analyze_and_adapt(connection_string, output_dir)
+            result: AdaptationResult = await adapter.analyze_and_adapt(
+                connection_string, output_dir, metadata_only=metadata_only
+            )
 
             phase_times = getattr(adapter, "phase_times", {})
             for phase_name, phase_key in [

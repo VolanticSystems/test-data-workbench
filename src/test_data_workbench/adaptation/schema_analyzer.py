@@ -31,32 +31,41 @@ class SchemaAnalyzer:
             EntityType.ANALYTICS: ['analytics', 'metrics', 'stats', 'log', 'event']
         }
     
-    async def analyze_production_schema(self, connection_string: str) -> SchemaInfo:
-        """Auto-discover tables, relationships, constraints, data patterns."""
+    async def analyze_production_schema(self, connection_string: str,
+                                         metadata_only: bool = False) -> SchemaInfo:
+        """Auto-discover tables, relationships, constraints, data patterns.
+
+        When metadata_only=True, only the SQLAlchemy inspector (schema
+        reflection: get_table_names, get_columns, get_pk_constraint,
+        get_foreign_keys) is used to describe structure. No SELECT is
+        issued against any table's row data: sample values are skipped,
+        row counts are left as None (unknown), and data-derived business
+        rule detection is skipped entirely.
+        """
         try:
             engine = sa.create_engine(connection_string, pool_pre_ping=True)
             inspector = inspect(engine)
-            
+
             # Get database name
             db_name = engine.url.database or "unknown"
-            
+
             # Analyze tables in parallel for speed
             table_names = inspector.get_table_names()
-            
+
             tasks = [
-                self._analyze_table(engine, inspector, table_name)
+                self._analyze_table(engine, inspector, table_name, metadata_only)
                 for table_name in table_names[:20]  # Limit for rapid analysis
             ]
-            
+
             tables = await asyncio.gather(*tasks)
             tables = [t for t in tables if t is not None]
-            
+
             # Detect relationships
             relationships = self._detect_relationships(tables, inspector)
-            
-            # Infer business rules from sample data
-            business_rules = await self._detect_business_rules(engine, tables)
-            
+
+            # Infer business rules from sample data (skipped in metadata_only mode)
+            business_rules = await self._detect_business_rules(engine, tables, metadata_only)
+
             return SchemaInfo(
                 database_name=db_name,
                 tables=tables,
@@ -65,10 +74,11 @@ class SchemaAnalyzer:
                 analysis_metadata={
                     'total_tables': len(table_names),
                     'analyzed_tables': len(tables),
-                    'analysis_type': 'rapid_production'
+                    'analysis_type': 'rapid_production',
+                    'metadata_only': metadata_only,
                 }
             )
-            
+
         except Exception as e:
             # Fallback to minimal schema for team safety
             return SchemaInfo(
@@ -79,23 +89,31 @@ class SchemaAnalyzer:
                 analysis_metadata={'error': str(e), 'fallback_mode': True}
             )
     
-    async def _analyze_table(self, engine: sa.Engine, inspector, table_name: str) -> Optional[Table]:
-        """Analyze single table structure and classify entity type."""
+    async def _analyze_table(self, engine: sa.Engine, inspector, table_name: str,
+                              metadata_only: bool = False) -> Optional[Table]:
+        """Analyze single table structure and classify entity type.
+
+        metadata_only=True skips every query against row data: sample
+        values come back empty and row_count is left as None (unknown).
+        """
         try:
             # Get column information
             columns_info = inspector.get_columns(table_name)
             columns = []
-            
+
             for col_info in columns_info:
                 constraints = []
-                
+
                 # Check constraints
                 if col_info.get('nullable') is False:
                     constraints.append(ConstraintType.NOT_NULL)
-                
-                # Get sample values for pattern detection
-                sample_values = await self._get_sample_values(engine, table_name, col_info['name'])
-                
+
+                # Get sample values for pattern detection (skipped in metadata_only mode)
+                if metadata_only:
+                    sample_values = []
+                else:
+                    sample_values = await self._get_sample_values(engine, table_name, col_info['name'])
+
                 column = Column(
                     name=col_info['name'],
                     data_type=str(col_info['type']),
@@ -122,9 +140,12 @@ class SchemaAnalyzer:
                         if column.name == col_name:
                             column.constraints.append(ConstraintType.FOREIGN_KEY)
             
-            # Get row count estimate
-            row_count = await self._estimate_row_count(engine, table_name)
-            
+            # Get row count estimate (skipped in metadata_only mode - unknown)
+            if metadata_only:
+                row_count = None
+            else:
+                row_count = await self._estimate_row_count(engine, table_name)
+
             # Classify entity type
             entity_type = self.identify_entity_types([table_name])[table_name]
             
@@ -208,10 +229,18 @@ class SchemaAnalyzer:
         
         return relationships
     
-    async def _detect_business_rules(self, engine: sa.Engine, tables: List[Table]) -> List[BusinessRule]:
-        """Infer constraints and patterns from existing data."""
+    async def _detect_business_rules(self, engine: sa.Engine, tables: List[Table],
+                                      metadata_only: bool = False) -> List[BusinessRule]:
+        """Infer constraints and patterns from existing data.
+
+        metadata_only=True skips this entirely - it is purely data-derived
+        (SELECT * LIMIT 100), so no SQL is issued against table data.
+        """
         rules = []
-        
+
+        if metadata_only:
+            return rules
+
         for table in tables[:5]:  # Limit for rapid analysis
             try:
                 # Sample data for pattern detection

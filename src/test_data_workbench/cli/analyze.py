@@ -31,17 +31,27 @@ def add_subparser(subparsers: "argparse._SubParsersAction") -> argparse.Argument
         help="Output format (default: table)",
     )
     parser.add_argument("--output", "-o", help="Save results to a file")
+    parser.add_argument(
+        "--metadata-only",
+        action="store_true",
+        help=(
+            "Reflect table structure only (columns, keys, types) via SQLAlchemy "
+            "inspection - issue zero SQL statements against table row data. "
+            "Row counts are reported as unknown and data-derived pattern "
+            "detection is skipped."
+        ),
+    )
     parser.set_defaults(func=_run)
     return parser
 
 
 def _run(args: argparse.Namespace) -> int:
-    asyncio.run(analyze_schema(args.connection, args.output, args.format))
+    asyncio.run(analyze_schema(args.connection, args.output, args.format, args.metadata_only))
     return 0
 
 
 async def analyze_schema(connection_string: str, output_file: Optional[str] = None,
-                          format: str = "table") -> SchemaInfo:
+                          format: str = "table", metadata_only: bool = False) -> SchemaInfo:
     """Analyze a database schema and display the results."""
 
     with Progress(
@@ -53,8 +63,14 @@ async def analyze_schema(connection_string: str, output_file: Optional[str] = No
 
         try:
             analyzer = SchemaAnalyzer()
-            progress.update(task, description="Analyzing schema structure...")
-            schema_info = await analyzer.analyze_production_schema(connection_string)
+            description = (
+                "Analyzing schema structure (metadata only)..."
+                if metadata_only else "Analyzing schema structure..."
+            )
+            progress.update(task, description=description)
+            schema_info = await analyzer.analyze_production_schema(
+                connection_string, metadata_only=metadata_only
+            )
             progress.remove_task(task)
         except Exception as e:
             progress.remove_task(task)
@@ -87,11 +103,15 @@ def display_name(database_name: str) -> str:
 def display_table_format(schema_info: SchemaInfo) -> None:
     """Display results in formatted tables."""
 
+    metadata_only = bool(schema_info.analysis_metadata.get("metadata_only"))
+    mode_line = "\nMode: metadata-only (no row data accessed)" if metadata_only else ""
+
     console.print(Panel(
         f"[bold green]Analysis complete[/bold green]\n"
         f"Database: {display_name(schema_info.database_name)}\n"
         f"Tables: {len(schema_info.tables)}\n"
-        f"Relationships: {len(schema_info.relationships)}",
+        f"Relationships: {len(schema_info.relationships)}"
+        f"{mode_line}",
         title="Schema Analysis Results",
     ))
 
@@ -102,11 +122,12 @@ def display_table_format(schema_info: SchemaInfo) -> None:
     table.add_column("Estimated Rows", justify="right", style="yellow")
 
     for table_info in schema_info.tables:
+        row_count = table_info.row_count
         table.add_row(
             table_info.name,
             table_info.entity_type.value,
             str(len(table_info.columns)),
-            str(table_info.row_count) if table_info.row_count > 0 else "Unknown",
+            str(row_count) if row_count is not None and row_count > 0 else "Unknown",
         )
 
     console.print(table)
