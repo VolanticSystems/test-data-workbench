@@ -22,6 +22,9 @@ dependencies = [
     "rich>=13.7.0",
 ]
 
+[project.scripts]
+tdw = "test_data_workbench.cli.main:main"
+
 [project.optional-dependencies]
 postgres = [
     "psycopg2-binary>=2.9.9",
