@@ -1,241 +1,120 @@
-# V4 Adaptive Framework: Team-Resilient Schema Analysis System
+# Test Data Workbench
 
-🚀 **90-Second Challenge**: Analyze unknown production databases and create working test data generators in under 90 seconds.
+[![CI](https://github.com/VolanticSystems/test-data-workbench/actions/workflows/ci.yml/badge.svg)](https://github.com/VolanticSystems/test-data-workbench/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)
+![License](https://img.shields.io/badge/license-Apache--2.0-green)
+![Tests](https://img.shields.io/badge/tests-303%20passing-brightgreen)
 
-## 🎯 Core Mission
+Point it at a database. Get realistic, relationally intact test data back.
 
-Transform unknown production applications into full test data generation systems within minutes, not hours. Built for hackathon teams of any skill composition with defensive fallbacks that ensure success.
+Test Data Workbench reflects an unknown schema, classifies what each table represents, and emits working Python generators for it: dependency-ordered, referentially consistent, and readable. The output is not a black box; it is plain generator code you can read, edit, and commit.
 
-## ⚡ Quick Start
+<p align="center"><img src="docs/assets/tdw-demo.svg" alt="tdw demo: schema analysis and generator deployment against a SQLite database"></p>
 
-### 🔥 Rapid Deployment (90-Second Challenge)
+## Quickstart
+
 ```bash
-# The ultimate test - beat 90 seconds!
-python tools/rapid_deploy.py "postgresql://user:pass@host:5432/unknown_db"
+pipx install git+https://github.com/VolanticSystems/test-data-workbench.git
 
-# Or try the benchmark mode
-python tools/rapid_deploy.py --benchmark
+# Zero-setup demo: builds a small SQLite shop database and runs the full flow
+tdw demo --seed 42
+
+# Or against your own database
+tdw analyze "sqlite:///shop.db"
+tdw deploy "sqlite:///shop.db" --output ./generated --seed 42
 ```
 
-### 📊 Schema Analysis
-```bash
-# Discover what's in that mystery database
-python tools/analyze_schema.py "postgresql://user:pass@host:5432/db"
+`tdw deploy` produces a complete working set in well under a second for typical schemas:
 
-# Get JSON output for team coordination
-python tools/analyze_schema.py --format json --output schema.json "postgres://..."
+```text
+generated/
+├── generators/          # One runnable Python generator per table
+├── scenarios/           # Volume presets (small_store, growing_business, enterprise, testing)
+├── config.yaml          # Regeneration config
+└── CONTRIBUTING.md      # How to extend the generated code
 ```
 
-### 👥 Team Setup
-```bash
-# Set up safe workspaces for your team
-python tools/team_setup.py
+## Design
 
-# Add a new team member
-python tools/team_setup.py --member alice --skill intermediate
+Three decisions shape the system:
+
+**Generated code is the product.** Instead of generating rows behind an API, the Workbench generates *generator source code* from your schema. You can diff it, extend it, and check it into your repo. When the tool is wrong about a column, you fix one obvious line, not a configuration DSL.
+
+**Degrade, never fail.** Every generation path has a four-level fallback ladder (specialized → generic → simple → minimal). An unrecognized table gets a plainer generator, not a stack trace. Failures are isolated per table and reported, not cascaded.
+
+**Determinism on demand.** `--seed` makes any run exactly reproducible: same seed, same schema, byte-identical artifacts and identical generated records. CI fixtures stay stable across machines and runs.
+
+## Architecture
+
+```mermaid
+graph TB
+    subgraph "Interface"
+        CLI[tdw CLI]
+        API[FastAPI REST API]
+    end
+    subgraph "Adaptation Engine"
+        SA[Schema Analyzer]
+        GF[Generator Factory]
+        CB[Config Builder]
+        RD[Rapid Deployment]
+    end
+    subgraph "Safety"
+        DM[Defensive Manager]
+        TG[Template Generator]
+        V[Validators]
+    end
+    CLI --> SA
+    CLI --> RD
+    API --> RD
+    SA --> GF
+    GF --> CB
+    RD --> SA
+    DM --> GF
+    TG --> CB
+    V --> DM
 ```
 
-### 🔧 Generate Test Data
-```bash
-# Start the API for team coordination
-python api/main.py
+- **Schema Analyzer** reflects tables, columns, keys, and foreign-key relationships via SQLAlchemy, then classifies each table's entity type with scored name heuristics.
+- **Generator Factory** turns the analysis into per-table generator classes, topologically sorted so parents generate before children (with cycle detection; a cyclic schema degrades gracefully instead of hanging).
+- **Defensive Manager** owns the fallback ladder and per-generator error isolation.
+- **Validators** gate generated and contributed code: AST-level syntax checks, import safety, required-method presence.
 
-# Or use CLI tools
-python tools/generate_data.py --scenario load_testing
-```
+## Data access and privacy
 
-## 🏗️ Framework Architecture
+Analysis is metadata-first: structure comes from schema reflection, not your rows. For pattern detection (value ranges, email-shaped columns) the analyzer samples a bounded number of rows per table (`LIMIT 100`). A strict metadata-only mode, which never issues a single SELECT against row data, is the top item on the roadmap. Until it lands, do not point the analyzer at data you are not allowed to read.
 
-### Core Components
+## Scope, deliberately
 
-- **🔍 Schema Analyzer**: Reverse-engineer unknown databases in 30 seconds
-- **🏭 Generator Factory**: Auto-create Python classes from discovered schemas  
-- **⚙️ Configuration Builder**: Generate team-friendly YAML configs
-- **🛡️ Defensive Manager**: Automatic fallbacks prevent system failure
-- **📋 Template System**: Safe contribution patterns for all skill levels
-- **⚡ Rapid Deployment**: Complete workflow in 90 seconds
-- **👥 Team Coordination**: API and tools for seamless collaboration
+**This is:** a schema-adaptive generator of realistic relational test data, with reproducible output and generated code you own.
 
-### Safety Features
+**This is not:** ML-based statistical synthesis, production-data masking, or an ETL pipeline. Those are different products with different risk profiles. This tool stays small enough that what it claims, it does every time.
 
-- **Automatic Fallbacks**: Every generator has multiple fallback levels
-- **Skill-Based Templates**: Beginners can't break core systems
-- **Quality Gates**: Pre-commit validation prevents integration issues
-- **Demo Resilience**: Multiple presentation paths ensure successful demos
+Known limits, stated plainly:
 
-## 📁 Project Structure
+- Entity classification is heuristic. Unrecognized tables still generate, just more plainly (see fallback ladder).
+- Type fidelity for loosely typed columns is a work in progress (a `TEXT` column holding timestamps generates text, not dates); generated code is deliberately easy to correct by hand.
+- SQLite and PostgreSQL are the supported targets today. MySQL is roadmap.
 
-```
-v4-adaptive-framework/
-├── adaptation/           # 🧠 Core adaptation engine
-│   ├── schema_analyzer.py     # Database reverse-engineering
-│   ├── generator_factory.py   # Auto-create generators
-│   ├── config_builder.py      # Team configuration
-│   └── rapid_deployment.py    # 90-second challenge
-├── core/                # 🔧 Foundation systems
-│   ├── models.py             # Data models
-│   ├── defensive_manager.py   # Fallback system
-│   ├── feature_flags.py       # Team safety switches
-│   ├── validators.py          # Quality gates
-│   └── demo_coordinator.py    # Presentation resilience
-├── generators/          # 🏭 Generated code
-│   └── templates/           # Safe contribution templates
-│       ├── basic_entity.py      # Level 1: Beginners
-│       ├── relationship_aware.py # Level 2: Intermediate
-│       └── adaptive_generator.py # Level 3: Advanced
-├── api/                 # 🌐 Team coordination API
-│   ├── main.py              # FastAPI application
-│   └── endpoints/           # API routes
-├── tools/               # 🛠️ Team productivity CLI
-│   ├── analyze_schema.py     # Schema analysis
-│   ├── rapid_deploy.py       # 90-second deployment
-│   ├── team_setup.py         # Team onboarding
-│   └── validate_contribution.py # Safety validation
-├── scenarios/           # 📋 Business scenario configs
-├── tests/               # 🧪 Validation suite
-└── docs/                # 📚 Team documentation
-```
+## Quality
 
-## 🎮 Team Collaboration
+- 303 tests, run on every push across Python 3.10, 3.11, and 3.12, on Linux and Windows.
+- Coverage includes execution-level tests of the generated code itself, not just compilation: every template type is generated, executed, and checked for shape, nullability, and seed determinism.
+- The suite encodes real found-the-hard-way regressions: cycle detection in dependency sorting, fallback-ladder observability, Windows tempfile semantics.
 
-### By Skill Level
+## Roadmap
 
-**🌱 Beginners** (Safe Areas):
-- Edit scenario files in `scenarios/`
-- Customize basic templates in `generators/templates/basic_*`
-- Modify entity counts and generation rules
+1. Strict metadata-only analysis mode (privacy guarantee by construction)
+2. PII column flagging in analysis reports
+3. Constraint fidelity: unique/composite keys, checks, tighter type mapping
+4. Streaming generation for large volumes, flat memory
+5. MySQL support; Parquet output
+6. Full documentation site (architecture theory, technology deep-dives)
+7. PyPI release (until then, install from this repo as above)
 
-**🌿 Intermediate** (More Freedom):
-- Create custom generators with relationships
-- Add validation rules and business logic
-- Handle foreign keys and complex data types
+## History
 
-**🌳 Advanced** (Full Access):
-- Optimize schema analysis algorithms
-- Enhance core defensive systems
-- Add new entity type detection
+Test Data Workbench is the third generation of a test-data tooling lineage; the first two generations were fixed-schema systems, and this one inverted the design to adapt to any schema it meets. It was built AI-accelerated with human-owned architecture; the original build prompt that seeded the system is preserved in [docs/history/](docs/history/).
 
-### Contribution Workflow
+## License
 
-1. **Choose Your Level**: Use appropriate templates
-2. **Work Safely**: Personal workspace prevents conflicts
-3. **Validate Early**: `python tools/validate_contribution.py your_file.py`
-4. **Test Thoroughly**: Run generators and check output
-5. **Submit Confidently**: Automated safety checks prevent breakage
-
-## 📊 Features by Phase
-
-### ✅ Phase 1: Core Adaptation (Essential)
-- [x] SchemaAnalyzer - Database reverse-engineering
-- [x] GeneratorFactory - Auto-create generators from schema  
-- [x] Team templates - Safe contribution patterns
-- [x] Quality gates - Prevent core system breakage
-
-### ✅ Phase 2: Team Enablement (High Impact)
-- [x] Contribution workflow - Onboarding and validation tools
-- [x] Configuration auto-generation - YAML scenario creation
-- [x] Documentation updates - Team coordination guides
-- [x] Testing framework - Automated validation system
-
-### ✅ Phase 3: Advanced Features (Completed!)
-- [x] Interactive schema analysis - CLI and API tools
-- [x] Performance optimization - 90-second challenge
-- [x] Advanced relationship detection - Business rule inference
-- [x] Collaborative features - Real-time team coordination
-
-## 🏆 Success Metrics
-
-**Technical Excellence:**
-- ✅ Analyze unknown schema and create working generators within 90 seconds
-- ✅ Team members can contribute safely without breaking core functionality  
-- ✅ System works effectively regardless of team skill composition
-- ✅ Quality gates prevent integration issues
-
-**Demonstration Impact:**
-- ✅ Live schema analysis impresses judges with technical sophistication
-- ✅ Generated data validates against production constraints
-- ✅ Team coordination showcases professional development practices
-- ✅ Multiple fallback demos ensure successful presentation
-
-## 🚀 API Endpoints
-
-Start the API: `python api/main.py`
-
-### Core Endpoints
-- `POST /v4/deployment/rapid` - 90-second challenge
-- `POST /v4/schema/analyze` - Analyze unknown database
-- `GET /v4/templates/list` - Team contribution templates
-- `POST /v4/validation/validate-contribution` - Safety validation
-- `GET /health` - System health check
-
-### Interactive Documentation
-- **Swagger UI**: http://localhost:8000/docs
-- **ReDoc**: http://localhost:8000/redoc
-
-## 🧪 Testing & Validation
-
-### Run Full Validation Suite
-```bash
-# Test individual contributions
-python tools/validate_contribution.py generators/my_generator.py
-
-# Test all team contributions
-python tools/validate_contribution.py --check-all team/
-
-# Validate against schema
-python -m pytest tests/ -v
-
-# Benchmark performance
-python tools/rapid_deploy.py --benchmark
-```
-
-### Demo Readiness Check
-```bash
-# Check presentation readiness
-python -c "
-from core.demo_coordinator import DemoCoordinator
-coordinator = DemoCoordinator()
-status = coordinator.validate_demo_readiness()
-print(f'Demo confidence: {status.confidence_score:.1%}')
-print(f'Recommended scenario: {status.fallback_plan.name}')
-"
-```
-
-## 🆘 Troubleshooting
-
-### Schema Analysis Fails
-- Check database connection string format
-- Ensure database is accessible from current network
-- Try with `--no-rapid` flag for thorough analysis
-
-### Generators Not Working  
-- All generators have automatic fallbacks
-- Check validation output: `python tools/validate_contribution.py`
-- Review templates in `generators/templates/`
-
-### Team Member Stuck
-- Direct them to skill-appropriate templates
-- Run validation tools to identify issues
-- Check `docs/team/` for guidance
-- Every system has multiple fallback levels
-
-### Demo Day Issues
-- Use demo coordinator: `python -c "from core.demo_coordinator import DemoCoordinator; DemoCoordinator().get_demo_report()"`
-- Multiple presentation scenarios available
-- Emergency fallback mode always works
-
-## 📜 License & Attribution
-
-**V4 Adaptive Framework** - Team-Resilient Schema Analysis System
-
-🤖 Generated with Claude Code integration
-⚡ Built for speed, safety, and team success
-🏆 Designed to win hackathons through superior architecture
-
----
-
-**Need Help?** 
-- 📚 Check `docs/team/quick_start.md`
-- 🔧 Run validation tools for guidance  
-- 🚀 Remember: Every component has fallbacks - you can't break it!
-- 💬 Use the API at http://localhost:8000/docs for interactive exploration
+Apache-2.0. Copyright Volantic Systems.
