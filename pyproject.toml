@@ -6,9 +6,22 @@ build-backend = "hatchling.build"
 name = "test-data-workbench"
 version = "1.0.0"
 description = "Schema-adaptive test data generator: point it at a database, get realistic relational test data back"
+readme = "README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"
 authors = [{name = "Volantic Systems"}]
+keywords = ["test-data", "synthetic-data", "fixtures", "sqlalchemy", "faker", "code-generation", "testing", "database"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Software Development :: Testing",
+    "Topic :: Database",
+    "Operating System :: OS Independent",
+]
 dependencies = [
     "fastapi>=0.104.1",
     "uvicorn>=0.24.0",
@@ -21,6 +34,12 @@ dependencies = [
     "aiofiles>=23.2.1",
     "rich>=13.7.0",
 ]
+
+[project.urls]
+Homepage = "https://github.com/VolanticSystems/test-data-workbench"
+Documentation = "https://volanticsystems.github.io/test-data-workbench/"
+Repository = "https://github.com/VolanticSystems/test-data-workbench"
+Issues = "https://github.com/VolanticSystems/test-data-workbench/issues"
 
 [project.scripts]
 tdw = "test_data_workbench.cli.main:main"
