@@ -1,0 +1,29 @@
+# Local PostgreSQL instance for tests/test_postgres_integration.py.
+#
+# Usage:
+#   docker compose up -d
+#   export TDW_TEST_POSTGRES_URL="postgresql+psycopg2://test:test@localhost:5432/test_workbench"
+#   pytest tests/test_postgres_integration.py -v
+#
+# Without TDW_TEST_POSTGRES_URL set, that test skips cleanly and the rest
+# of the suite (SQLite-backed) is unaffected - this service is optional.
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: test_workbench
+      POSTGRES_USER: test
+      POSTGRES_PASSWORD: test
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U test -d test_workbench"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  pgdata:
