@@ -204,3 +204,111 @@ class TestGeneratedExecution:
         _assert_valid_records(records, user_table, 5)
 
         _assert_seed_determinism(generator_cls)
+
+
+# ---------------------------------------------------------------------------
+# Sequential primary keys (all templates)
+# ---------------------------------------------------------------------------
+#
+# Every template used to hand integer primary-key columns off to either a
+# random Faker call (product/order/review/generic, via the type-based
+# faker_mapping) or an unconditional ``self.fake.uuid4()`` (user/customer,
+# regardless of the column's actual declared type). Only the fallback
+# generator produced a real sequence, and even that reset to 1 on every
+# ``generate()`` call rather than continuing from an instance-level counter.
+# A real auto-increment PK is contiguous across the whole table, so none of
+# that reflects real schema behavior. These tests exec the generated code
+# and check the actual id values, not just that the code compiles.
+
+class TestSequentialPrimaryKeys:
+
+    @pytest.fixture
+    def factory(self):
+        return GeneratorFactory()
+
+    def _assert_sequential_ids(self, generator_cls, **extra_kwargs):
+        records = generator_cls(**extra_kwargs).generate(5)
+        assert [r["id"] for r in records] == [1, 2, 3, 4, 5]
+
+    def test_user_template_sequential_pk(self, factory, user_table):
+        schema = SchemaInfo("test", [user_table], [], [])
+        code = factory.create_generators_from_schema(schema).generators["users"]
+        self._assert_sequential_ids(_load_generator_class(code))
+
+    def test_customer_template_sequential_pk(self, factory, customer_table):
+        schema = SchemaInfo("test", [customer_table], [], [])
+        code = factory.create_generators_from_schema(schema).generators["customers"]
+        self._assert_sequential_ids(_load_generator_class(code))
+
+    def test_product_template_sequential_pk(self, factory, product_table):
+        schema = SchemaInfo("test", [product_table], [], [])
+        code = factory.create_generators_from_schema(schema).generators["products"]
+        self._assert_sequential_ids(_load_generator_class(code))
+
+    def test_order_template_sequential_pk(self, factory, order_table):
+        schema = SchemaInfo("test", [order_table], [], [])
+        code = factory.create_generators_from_schema(schema).generators["orders"]
+        self._assert_sequential_ids(_load_generator_class(code))
+
+    def test_review_template_sequential_pk(self, factory, review_table):
+        schema = SchemaInfo("test", [review_table], [], [])
+        code = factory.create_generators_from_schema(schema).generators["reviews"]
+        self._assert_sequential_ids(_load_generator_class(code))
+
+    def test_generic_template_sequential_pk(self, factory, generic_table):
+        schema = SchemaInfo("test", [generic_table], [], [])
+        code = factory.create_generators_from_schema(schema).generators["widgets"]
+        self._assert_sequential_ids(_load_generator_class(code))
+
+    def test_fallback_template_sequential_pk(self, factory, order_table):
+        code = factory._create_fallback_generator(order_table)
+        self._assert_sequential_ids(_load_generator_class(code))
+
+    def test_pk_counter_continues_across_generate_calls(self, factory, product_table):
+        """A real auto-increment sequence doesn't reset - two calls to
+        generate() on the same instance should continue the sequence rather
+        than both starting at 1."""
+        schema = SchemaInfo("test", [product_table], [], [])
+        code = factory.create_generators_from_schema(schema).generators["products"]
+        generator = _load_generator_class(code)()
+
+        first_batch = generator.generate(3)
+        second_batch = generator.generate(2)
+
+        assert [r["id"] for r in first_batch] == [1, 2, 3]
+        assert [r["id"] for r in second_batch] == [4, 5]
+
+    def test_uuid_primary_key_keeps_uuid_strategy(self, factory):
+        """A non-integer (uuid) primary key must NOT be coerced into the
+        sequential-integer strategy - it keeps generating uuids."""
+        table = Table(
+            name="accounts",
+            columns=[
+                Column("id", "uuid", False, constraints=[ConstraintType.PRIMARY_KEY]),
+                Column("username", "varchar(50)", False),
+                Column("email", "varchar(100)", False),
+                Column("created_at", "timestamp", False),
+            ],
+            row_count=10,
+            entity_type=EntityType.USER,
+        )
+        schema = SchemaInfo("test", [table], [], [])
+        code = factory.create_generators_from_schema(schema).generators["accounts"]
+        generator_cls = _load_generator_class(code)
+
+        records = generator_cls(seed=42).generate(5)
+        ids = [r["id"] for r in records]
+
+        # Still string uuids, not the integer sequence, and still unique.
+        assert all(isinstance(i, str) and len(i) == 36 for i in ids)
+        assert len(set(ids)) == 5
+
+    def test_seed_determinism_holds_with_sequential_pk(self, factory, order_table):
+        """Adding the pk counter must not disturb seeded reproducibility:
+        two freshly-seeded instances still produce identical records,
+        sequential ids included."""
+        schema = SchemaInfo("test", [order_table], [], [])
+        code = factory.create_generators_from_schema(schema).generators["orders"]
+        generator_cls = _load_generator_class(code)
+
+        _assert_seed_determinism(generator_cls)

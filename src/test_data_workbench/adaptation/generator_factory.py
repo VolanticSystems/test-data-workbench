@@ -142,6 +142,9 @@ class {{ class_name }}Generator:
     def __init__(self, seed: Optional[int] = None):
         self.fake = Faker()
         self._generated_emails = set()
+{%- if has_sequential_pk %}
+        self._pk_counter = 0
+{%- endif %}
         if seed is not None:
             Faker.seed(seed)
             random.seed(seed)
@@ -165,11 +168,20 @@ class {{ class_name }}Generator:
             if email not in self._generated_emails:
                 self._generated_emails.add(email)
                 return email
+{%- if has_sequential_pk %}
+
+    def _next_id(self) -> int:
+        """Return the next sequential primary key value."""
+        self._pk_counter += 1
+        return self._pk_counter
+{%- endif %}
 ''')
-        
+
         columns = []
         for col in table.columns:
-            if col.is_primary_key and 'id' in col.name.lower():
+            if self._needs_sequential_pk(col):
+                gen = f"self._next_id()"
+            elif col.is_primary_key and 'id' in col.name.lower():
                 gen = f"self.fake.uuid4()"
             elif 'email' in col.name.lower():
                 gen = f"self._unique_email()"
@@ -179,13 +191,14 @@ class {{ class_name }}Generator:
                 gen = f"self.fake.phone_number()"
             else:
                 gen = self._get_column_generator(col)
-            
+
             columns.append({'name': col.name, 'generator': gen})
-        
+
         return template.render(
             class_name=self._to_class_name(table.name),
             entity_type=table.entity_type.value,
-            columns=columns
+            columns=columns,
+            has_sequential_pk=self._table_needs_pk_counter(table)
         )
     
     def _create_product_generator(self, table: Table, schema: SchemaInfo) -> str:
@@ -201,6 +214,9 @@ class {{ class_name }}Generator:
     def __init__(self, seed: Optional[int] = None):
         self.fake = Faker()
         self.categories = ['Electronics', 'Clothing', 'Home', 'Sports', 'Books']
+{%- if has_sequential_pk %}
+        self._pk_counter = 0
+{%- endif %}
         if seed is not None:
             Faker.seed(seed)
             random.seed(seed)
@@ -216,11 +232,20 @@ class {{ class_name }}Generator:
             }
             records.append(record)
         return records
+{%- if has_sequential_pk %}
+
+    def _next_id(self) -> int:
+        """Return the next sequential primary key value."""
+        self._pk_counter += 1
+        return self._pk_counter
+{%- endif %}
 ''')
-        
+
         columns = []
         for col in table.columns:
-            if 'name' in col.name.lower() or 'title' in col.name.lower():
+            if self._needs_sequential_pk(col):
+                gen = f"self._next_id()"
+            elif 'name' in col.name.lower() or 'title' in col.name.lower():
                 gen = f"self.fake.catch_phrase()"
             elif 'price' in col.name.lower():
                 gen = f"round(random.uniform(10, 1000), 2)"
@@ -230,13 +255,14 @@ class {{ class_name }}Generator:
                 gen = f"self.fake.text(max_nb_chars=200)"
             else:
                 gen = self._get_column_generator(col)
-            
+
             columns.append({'name': col.name, 'generator': gen})
-        
+
         return template.render(
             class_name=self._to_class_name(table.name),
             entity_type=table.entity_type.value,
-            columns=columns
+            columns=columns,
+            has_sequential_pk=self._table_needs_pk_counter(table)
         )
     
     def _create_order_generator(self, table: Table, schema: SchemaInfo) -> str:
@@ -254,6 +280,9 @@ class {{ class_name }}Generator:
         self.fake = Faker()
         self.reference_data = reference_data or {}
         self.statuses = ['pending', 'processing', 'shipped', 'delivered', 'cancelled']
+{%- if has_sequential_pk %}
+        self._pk_counter = 0
+{%- endif %}
         if seed is not None:
             Faker.seed(seed)
             random.seed(seed)
@@ -269,17 +298,26 @@ class {{ class_name }}Generator:
             }
             records.append(record)
         return records
-    
+
     def _get_reference_id(self, table_name: str) -> Any:
         """Get random ID from reference table."""
         if table_name in self.reference_data and self.reference_data[table_name]:
             return random.choice(self.reference_data[table_name])
         return self.fake.uuid4()  # Fallback
+{%- if has_sequential_pk %}
+
+    def _next_id(self) -> int:
+        """Return the next sequential primary key value."""
+        self._pk_counter += 1
+        return self._pk_counter
+{%- endif %}
 ''')
-        
+
         columns = []
         for col in table.columns:
-            if col.is_foreign_key:
+            if self._needs_sequential_pk(col):
+                gen = f"self._next_id()"
+            elif col.is_foreign_key:
                 # Try to infer referenced table from column name
                 ref_table = self._infer_reference_table(col.name)
                 gen = f"self._get_reference_id('{ref_table}')"
@@ -289,13 +327,14 @@ class {{ class_name }}Generator:
                 gen = f"round(random.uniform(20, 500), 2)"
             else:
                 gen = self._get_column_generator(col)
-            
+
             columns.append({'name': col.name, 'generator': gen})
-        
+
         return template.render(
             class_name=self._to_class_name(table.name),
             entity_type=table.entity_type.value,
-            columns=columns
+            columns=columns,
+            has_sequential_pk=self._table_needs_pk_counter(table)
         )
     
     def _create_customer_generator(self, table: Table, schema: SchemaInfo) -> str:
@@ -315,6 +354,9 @@ class {{ class_name }}Generator:
     def __init__(self, reference_data: Dict[str, List[Any]] = None, seed: Optional[int] = None):
         self.fake = Faker()
         self.reference_data = reference_data or {}
+{%- if has_sequential_pk %}
+        self._pk_counter = 0
+{%- endif %}
         if seed is not None:
             Faker.seed(seed)
             random.seed(seed)
@@ -331,17 +373,26 @@ class {{ class_name }}Generator:
             }
             records.append(record)
         return records
-    
+
     def _get_reference_id(self, table_name: str) -> Any:
         """Get random ID from reference table."""
         if table_name in self.reference_data and self.reference_data[table_name]:
             return random.choice(self.reference_data[table_name])
         return self.fake.uuid4()
+{%- if has_sequential_pk %}
+
+    def _next_id(self) -> int:
+        """Return the next sequential primary key value."""
+        self._pk_counter += 1
+        return self._pk_counter
+{%- endif %}
 ''')
-        
+
         columns = []
         for col in table.columns:
-            if col.is_foreign_key:
+            if self._needs_sequential_pk(col):
+                gen = f"self._next_id()"
+            elif col.is_foreign_key:
                 ref_table = self._infer_reference_table(col.name)
                 gen = f"self._get_reference_id('{ref_table}')"
             elif 'rating' in col.name.lower():
@@ -350,13 +401,14 @@ class {{ class_name }}Generator:
                 gen = f"self.fake.text(max_nb_chars=300)"
             else:
                 gen = self._get_column_generator(col)
-            
+
             columns.append({'name': col.name, 'generator': gen})
-        
+
         return template.render(
             class_name=self._to_class_name(table.name),
             entity_type=table.entity_type.value,
-            columns=columns
+            columns=columns,
+            has_sequential_pk=self._table_needs_pk_counter(table)
         )
     
     def _create_generic_generator(self, table: Table, schema: SchemaInfo) -> str:
@@ -371,6 +423,9 @@ class {{ class_name }}Generator:
 
     def __init__(self, seed: Optional[int] = None):
         self.fake = Faker()
+{%- if has_sequential_pk %}
+        self._pk_counter = 0
+{%- endif %}
         if seed is not None:
             Faker.seed(seed)
             random.seed(seed)
@@ -386,20 +441,46 @@ class {{ class_name }}Generator:
             }
             records.append(record)
         return records
+{%- if has_sequential_pk %}
+
+    def _next_id(self) -> int:
+        """Return the next sequential primary key value."""
+        self._pk_counter += 1
+        return self._pk_counter
+{%- endif %}
 ''')
-        
+
         columns = []
         for col in table.columns:
-            columns.append({
-                'name': col.name, 
-                'generator': self._get_column_generator(col)
-            })
-        
+            if self._needs_sequential_pk(col):
+                gen = f"self._next_id()"
+            else:
+                gen = self._get_column_generator(col)
+            columns.append({'name': col.name, 'generator': gen})
+
         return template.render(
             class_name=self._to_class_name(table.name),
-            columns=columns
+            columns=columns,
+            has_sequential_pk=self._table_needs_pk_counter(table)
         )
     
+    def _is_integer_column(self, column: Column) -> bool:
+        """True if the column's declared type is in the integer family
+        (integer, bigint, smallint, int4, ...)."""
+        return 'int' in column.data_type.lower()
+
+    def _needs_sequential_pk(self, column: Column) -> bool:
+        """True if this column is an integer-typed primary key and should
+        therefore get a contiguous sequence (1, 2, 3, ...) instead of a
+        random or uuid value. Non-integer primary keys (uuid, string,
+        etc.) are left to their existing type/name-based strategy."""
+        return column.is_primary_key and self._is_integer_column(column)
+
+    def _table_needs_pk_counter(self, table: Table) -> bool:
+        """True if any column in the table needs the sequential-id counter,
+        used to decide whether to emit the counter machinery at all."""
+        return any(self._needs_sequential_pk(col) for col in table.columns)
+
     def _get_column_generator(self, column: Column) -> str:
         """Map column type to appropriate Faker method."""
         col_type = column.data_type.lower()
@@ -442,13 +523,16 @@ class {{ class_name }}FallbackGenerator:
     """Simple fallback generator - always works."""
 
     def __init__(self, seed: Optional[int] = None):
+{%- if has_sequential_pk %}
+        self._pk_counter = 0
+{%- endif %}
         if seed is not None:
             random.seed(seed)
 
     def generate(self, count: int = 1) -> list[dict]:
         """Generate basic records."""
         records = []
-        for i in range(count):
+        for _ in range(count):
             record = {
 {%- for column in columns %}
                 '{{ column.name }}': {{ column.generator }},
@@ -456,12 +540,19 @@ class {{ class_name }}FallbackGenerator:
             }
             records.append(record)
         return records
+{%- if has_sequential_pk %}
+
+    def _next_id(self) -> int:
+        """Return the next sequential primary key value."""
+        self._pk_counter += 1
+        return self._pk_counter
+{%- endif %}
 ''')
 
         columns = []
         for col in table.columns:
-            if col.is_primary_key:
-                gen = f"i + 1"
+            if self._needs_sequential_pk(col):
+                gen = f"self._next_id()"
             elif 'int' in col.data_type.lower():
                 gen = f"random.randint(1, 1000)"
             elif 'bool' in col.data_type.lower():
@@ -475,12 +566,13 @@ class {{ class_name }}FallbackGenerator:
                 gen = f"''.join(random.choices(string.ascii_letters, k=10))"
 
             columns.append({'name': col.name, 'generator': gen})
-        
+
         return template.render(
             class_name=self._to_class_name(table.name),
-            columns=columns
+            columns=columns,
+            has_sequential_pk=self._table_needs_pk_counter(table)
         )
-    
+
     def _create_simple_fallback(self, table: Table) -> str:
         """Ultra-simple fallback for critical failures."""
         table_name = table.name
