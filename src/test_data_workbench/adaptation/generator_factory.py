@@ -33,17 +33,17 @@ class GeneratorFactory:
     
     def __init__(self):
         self.faker_mapping = {
-            'varchar': 'fake.text',
-            'text': 'fake.text',
-            'integer': 'fake.random_int',
-            'bigint': 'fake.random_int',
-            'decimal': 'fake.pydecimal',
-            'numeric': 'fake.pydecimal',
-            'boolean': 'fake.boolean',
-            'date': 'fake.date',
-            'timestamp': 'fake.date_time',
-            'timestamptz': 'fake.date_time_this_year',
-            'uuid': 'fake.uuid4'
+            'varchar': 'self.fake.text',
+            'text': 'self.fake.text',
+            'integer': 'self.fake.random_int',
+            'bigint': 'self.fake.random_int',
+            'decimal': 'self.fake.pydecimal',
+            'numeric': 'self.fake.pydecimal',
+            'boolean': 'self.fake.boolean',
+            'date': 'self.fake.date',
+            'timestamp': 'self.fake.date_time',
+            'timestamptz': 'self.fake.date_time_this_year',
+            'uuid': 'self.fake.uuid4'
         }
         
         self.entity_specializations = {
@@ -135,8 +135,6 @@ class GeneratorFactory:
 from faker import Faker
 from typing import Dict, Any, Optional
 import random
-
-fake = Faker()
 
 class {{ class_name }}Generator:
     """Generated {{ entity_type }} data generator."""
@@ -308,7 +306,7 @@ class {{ class_name }}Generator:
         """Create specialized review generator."""
         template = Template('''
 from faker import Faker
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, List
 import random
 
 class {{ class_name }}Generator:
