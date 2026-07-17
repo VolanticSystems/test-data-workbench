@@ -200,3 +200,90 @@ class TestGenerateSampleDataset:
         schema = SchemaInfo("test", [user_table], [], [])
         dataset = generate_sample_dataset(schema, {"users": "this is not valid python ("})
         assert dataset == {}
+
+
+# ---------------------------------------------------------------------------
+# Generic-template tables (entity_type UNKNOWN) - foreign key linking
+# ---------------------------------------------------------------------------
+#
+# Regression coverage for the demo schema's constraint-check failures: the
+# generic template used to hand every FK column an unrelated random int,
+# including a self-referential FK (a column whose relationship points back
+# at its own table, e.g. categories.parent_id -> categories.id). Both a
+# self-referential and a cross-table generic FK must now resolve to real
+# generated ids (or null, when nullable) end to end.
+
+class TestGenericTableForeignKeys:
+
+    @pytest.fixture
+    def factory(self):
+        return GeneratorFactory()
+
+    @pytest.fixture
+    def categories_table(self):
+        """Generic table with a nullable self-referential FK
+        (parent_id -> categories.id), mirroring `tdw demo`'s schema."""
+        return Table(
+            name="categories",
+            columns=[
+                Column("id", "integer", False, constraints=[ConstraintType.PRIMARY_KEY]),
+                Column("label", "varchar(100)", False),
+                Column("parent_id", "integer", True, constraints=[ConstraintType.FOREIGN_KEY]),
+            ],
+            entity_type=EntityType.UNKNOWN,
+        )
+
+    @pytest.fixture
+    def tags_table(self):
+        """Generic table with a non-nullable FK into a specialized
+        entity table (users)."""
+        return Table(
+            name="tags",
+            columns=[
+                Column("id", "integer", False, constraints=[ConstraintType.PRIMARY_KEY]),
+                Column("slug", "varchar(50)", False),
+                Column("created_by", "integer", False, constraints=[ConstraintType.FOREIGN_KEY]),
+            ],
+            entity_type=EntityType.UNKNOWN,
+        )
+
+    def test_generic_table_fks_all_checks_pass(
+        self, factory, user_table, categories_table, tags_table
+    ):
+        """A generic table with a self-referential nullable FK
+        (categories.parent_id) and a generic table with an FK to a
+        specialized table (tags.created_by -> users.id) should both
+        generate real, in-range foreign key values - zero constraint
+        check failures, end to end."""
+        schema = SchemaInfo(
+            "test",
+            [user_table, categories_table, tags_table],
+            [
+                Relationship("categories", "categories", "parent_id", "id", "many_to_one", 0.9),
+                Relationship("tags", "users", "created_by", "id", "many_to_one", 0.9),
+            ],
+            [],
+        )
+        generator_set = factory.create_generators_from_schema(schema)
+        dataset = generate_sample_dataset(schema, generator_set.generators)
+
+        assert set(dataset) == {"users", "categories", "tags"}
+        for records in dataset.values():
+            assert len(records) > 0
+
+        result = check_constraints(schema, dataset)
+        assert result.all_passed, result.violations
+        assert result.checks_passed > 0
+
+        # Self-referential FK: every parent_id is either null or an
+        # actual id generated for this same table.
+        category_ids = {r["id"] for r in dataset["categories"]}
+        for record in dataset["categories"]:
+            assert record["parent_id"] is None or record["parent_id"] in category_ids
+
+        # Non-nullable cross-table generic FK: every created_by
+        # references a real generated user id, never null.
+        user_ids = {r["id"] for r in dataset["users"]}
+        for record in dataset["tags"]:
+            assert record["created_by"] is not None
+            assert record["created_by"] in user_ids

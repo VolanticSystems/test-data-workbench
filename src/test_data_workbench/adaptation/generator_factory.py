@@ -202,18 +202,37 @@ class {{ class_name }}Generator:
         )
     
     def _create_product_generator(self, table: Table, schema: SchemaInfo) -> str:
-        """Create specialized product generator."""
+        """Create specialized product generator.
+
+        A discovered FK relationship (e.g. ``products.category_id ->
+        categories.id``) takes precedence over the name-based 'category'
+        heuristic below: that heuristic predates FK-awareness and hands
+        out a display-only category *label* (e.g. "Electronics"), which
+        is not a valid foreign key value. When the schema has resolved a
+        real relationship for the column, use the actual parent id via
+        ``reference_data`` instead - see ``_fk_relationships_for_table``.
+        """
+        fk_relationships = self._fk_relationships_for_table(table, schema)
+        uses_reference_helper = any(
+            fk_relationships[col.name].to_table != table.name
+            for col in table.columns
+            if col.name in fk_relationships
+        )
+
         template = Template('''
 from faker import Faker
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, List
 import random
 
 class {{ class_name }}Generator:
     """Generated {{ entity_type }} data generator."""
 
-    def __init__(self, seed: Optional[int] = None):
+    def __init__(self, {% if uses_reference_helper %}reference_data: Dict[str, List[Any]] = None, {% endif %}seed: Optional[int] = None):
         self.fake = Faker()
         self.categories = ['Electronics', 'Clothing', 'Home', 'Sports', 'Books']
+{%- if uses_reference_helper %}
+        self.reference_data = reference_data or {}
+{%- endif %}
 {%- if has_sequential_pk %}
         self._pk_counter = 0
 {%- endif %}
@@ -232,6 +251,14 @@ class {{ class_name }}Generator:
             }
             records.append(record)
         return records
+{%- if uses_reference_helper %}
+
+    def _get_reference_id(self, table_name: str) -> Any:
+        """Get a random id from a referenced parent table's generated values."""
+        if table_name in self.reference_data and self.reference_data[table_name]:
+            return random.choice(self.reference_data[table_name])
+        return None
+{%- endif %}
 {%- if has_sequential_pk %}
 
     def _next_id(self) -> int:
@@ -245,6 +272,8 @@ class {{ class_name }}Generator:
         for col in table.columns:
             if self._needs_sequential_pk(col):
                 gen = f"self._next_id()"
+            elif col.name in fk_relationships and fk_relationships[col.name].to_table != table.name:
+                gen = f"self._get_reference_id('{fk_relationships[col.name].to_table}')"
             elif 'name' in col.name.lower() or 'title' in col.name.lower():
                 gen = f"self.fake.catch_phrase()"
             elif 'price' in col.name.lower():
@@ -262,7 +291,8 @@ class {{ class_name }}Generator:
             class_name=self._to_class_name(table.name),
             entity_type=table.entity_type.value,
             columns=columns,
-            has_sequential_pk=self._table_needs_pk_counter(table)
+            has_sequential_pk=self._table_needs_pk_counter(table),
+            uses_reference_helper=uses_reference_helper,
         )
     
     def _create_order_generator(self, table: Table, schema: SchemaInfo) -> str:
@@ -412,19 +442,74 @@ class {{ class_name }}Generator:
         )
     
     def _create_generic_generator(self, table: Table, schema: SchemaInfo) -> str:
-        """Create generic generator for unknown entity types."""
+        """Create generic generator for unknown entity types.
+
+        A generic table has none of the hand-written FK-awareness the
+        specialized order/review templates do, so foreign keys are
+        resolved generically here from the schema's declared
+        relationships instead of an unrelated random int:
+
+        - A column with a relationship to a *different* table draws its
+          value from that parent's generated ids via ``reference_data``,
+          threaded in exactly the way the order/review generators expect
+          it (see ``adaptation.constraint_check.generate_sample_dataset``
+          and ``rapid_deployment`` for how it gets populated).
+        - A column whose relationship targets THIS SAME table (a
+          self-referential FK, e.g. ``categories.parent_id ->
+          categories.id``) draws from ids already generated earlier in
+          this same batch, or is left null - there is no earlier row to
+          point at yet for the first one(s).
+        - An FK-flagged column with no explicit discovered relationship
+          falls back to the same name-based table guess the order/review
+          templates use, so it still gets a plausible-looking value.
+        """
+        fk_relationships = self._fk_relationships_for_table(table, schema)
+        pk_column = table.primary_keys[0] if table.primary_keys else None
+
+        columns = []
+        uses_reference_helper = False
+        uses_self_reference_helper = False
+        self_ref_targets: List[str] = []
+
+        for col in table.columns:
+            if self._needs_sequential_pk(col):
+                gen = "self._next_id()"
+            elif col.name in fk_relationships:
+                rel = fk_relationships[col.name]
+                if rel.to_table == table.name:
+                    gen = f"self._self_reference_id('{rel.to_column}', {col.nullable})"
+                    uses_self_reference_helper = True
+                    if rel.to_column not in self_ref_targets:
+                        self_ref_targets.append(rel.to_column)
+                else:
+                    gen = f"self._get_reference_id('{rel.to_table}')"
+                    uses_reference_helper = True
+            elif col.is_foreign_key:
+                ref_table = self._infer_reference_table(col.name)
+                gen = f"self._get_reference_id('{ref_table}')"
+                uses_reference_helper = True
+            else:
+                gen = self._get_column_generator(col)
+            columns.append({'name': col.name, 'generator': gen})
+
         template = Template('''
 from faker import Faker
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, List
 import random
 
 class {{ class_name }}Generator:
     """Generated generic data generator."""
 
-    def __init__(self, seed: Optional[int] = None):
+    def __init__(self, {% if has_relations %}reference_data: Dict[str, List[Any]] = None, {% endif %}seed: Optional[int] = None):
         self.fake = Faker()
+{%- if has_relations %}
+        self.reference_data = reference_data or {}
+{%- endif %}
 {%- if has_sequential_pk %}
         self._pk_counter = 0
+{%- endif %}
+{%- if uses_self_reference_helper %}
+        self._self_generated: Dict[str, list] = {}
 {%- endif %}
         if seed is not None:
             Faker.seed(seed)
@@ -440,7 +525,37 @@ class {{ class_name }}Generator:
 {%- endfor %}
             }
             records.append(record)
+{%- if uses_self_reference_helper %}
+{%- for target in self_ref_targets %}
+            self._self_generated.setdefault('{{ target }}', []).append(record.get('{{ target }}'))
+{%- endfor %}
+{%- endif %}
         return records
+{%- if uses_reference_helper %}
+
+    def _get_reference_id(self, table_name: str) -> Any:
+        """Get a random id from a referenced parent table's generated values."""
+        if table_name in self.reference_data and self.reference_data[table_name]:
+            return random.choice(self.reference_data[table_name])
+        return None
+{%- endif %}
+{%- if uses_self_reference_helper %}
+
+    def _self_reference_id(self, target_column: str, nullable: bool) -> Any:
+        """Pick a value already generated earlier in this batch for a
+        self-referential foreign key, or None for the first row(s)
+        (roots), when the column is nullable."""
+        prior = self._self_generated.get(target_column) or []
+        if prior and (not nullable or random.random() < 0.7):
+            return random.choice(prior)
+        if nullable:
+            return None
+{%- if has_sequential_pk %}
+        return self._pk_counter if target_column == '{{ pk_column_name }}' else None
+{%- else %}
+        return None
+{%- endif %}
+{%- endif %}
 {%- if has_sequential_pk %}
 
     def _next_id(self) -> int:
@@ -450,18 +565,15 @@ class {{ class_name }}Generator:
 {%- endif %}
 ''')
 
-        columns = []
-        for col in table.columns:
-            if self._needs_sequential_pk(col):
-                gen = f"self._next_id()"
-            else:
-                gen = self._get_column_generator(col)
-            columns.append({'name': col.name, 'generator': gen})
-
         return template.render(
             class_name=self._to_class_name(table.name),
             columns=columns,
-            has_sequential_pk=self._table_needs_pk_counter(table)
+            has_sequential_pk=self._table_needs_pk_counter(table),
+            has_relations=uses_reference_helper or uses_self_reference_helper,
+            uses_reference_helper=uses_reference_helper,
+            uses_self_reference_helper=uses_self_reference_helper,
+            self_ref_targets=self_ref_targets,
+            pk_column_name=pk_column.name if pk_column else None,
         )
     
     def _is_integer_column(self, column: Column) -> bool:
@@ -688,3 +800,17 @@ def generate_{table_name}(count=1):
             base = column_name[:-3]
             return base + 's' if not base.endswith('s') else base
         return 'unknown_table'
+
+    def _fk_relationships_for_table(self, table: Table, schema: SchemaInfo) -> Dict[str, Relationship]:
+        """Map this table's FK column name -> its declared Relationship,
+        for every column the schema analyzer resolved an explicit
+        relationship for. Used to draw a real ``to_table``/``to_column``
+        instead of guessing a parent table name from the column's own
+        name (see :meth:`_infer_reference_table`), and to detect the
+        self-referential case (``rel.to_table == table.name``, e.g.
+        ``categories.parent_id -> categories.id``)."""
+        return {
+            rel.from_column: rel
+            for rel in schema.relationships
+            if rel.from_table == table.name
+        }
