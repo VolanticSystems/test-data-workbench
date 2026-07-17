@@ -7,8 +7,9 @@ from typing import Dict, List, Optional
 import logging
 
 from .schema_analyzer import SchemaAnalyzer
-from .generator_factory import GeneratorFactory  
+from .generator_factory import GeneratorFactory
 from .config_builder import ConfigurationBuilder
+from .constraint_check import check_constraints, generate_sample_dataset
 from test_data_workbench.core.models import AdaptationResult, SchemaInfo
 from test_data_workbench.core.template_generator import TeamTemplateGenerator
 
@@ -46,18 +47,22 @@ class RapidAdapter:
             
             # Phase 2: Generator Creation (30 seconds)
             generated_code = await self._phase_2_generator_creation(schema_info)
-            
+
+            # Post-generation constraint check: best-effort, never blocks
+            # or fails the deploy - see _run_constraint_check().
+            constraint_check_summary = self._run_constraint_check(schema_info, generated_code)
+
             # Phase 3: Template Generation (30 seconds)
             config_files, templates = await self._phase_3_template_generation(schema_info, output_path)
-            
+
             # Write all files
             await self._write_output_files(output_path, generated_code, config_files, templates)
-            
+
             total_time = time.time() - self.start_time
-            
+
             self.logger.info(f"✅ Rapid adaptation completed in {total_time:.1f} seconds")
             self._log_phase_times()
-            
+
             return AdaptationResult(
                 schema_info=schema_info,
                 generated_code=generated_code,
@@ -65,7 +70,8 @@ class RapidAdapter:
                 templates=templates,
                 analysis_time=total_time,
                 success=True,
-                errors=[]
+                errors=[],
+                constraint_check_summary=constraint_check_summary
             )
             
         except Exception as e:
@@ -131,6 +137,29 @@ class RapidAdapter:
                 table.name: self._create_emergency_generator(table.name)
                 for table in schema_info.tables[:10]  # Limit for speed
             }
+
+    def _run_constraint_check(self, schema_info: SchemaInfo,
+                               generated_code: Dict[str, str]) -> Optional[str]:
+        """Best-effort post-generation constraint check.
+
+        Generates a small in-memory sample from the freshly-created
+        generator code and reports whether it satisfies the schema's
+        discoverable constraints (primary key uniqueness, not-null,
+        foreign-key range) - see adaptation.constraint_check. Never
+        raises: any failure here is logged and swallowed so a problem in
+        this diagnostic can't take down the deploy itself.
+        """
+        try:
+            if not schema_info.tables or not generated_code:
+                return None
+            dataset = generate_sample_dataset(schema_info, generated_code)
+            if not dataset:
+                return None
+            result = check_constraints(schema_info, dataset)
+            return result.summary_line()
+        except Exception as e:
+            self.logger.warning(f"Constraint check skipped: {e}")
+            return None
     
     async def _phase_3_template_generation(self, schema_info: SchemaInfo, 
                                          output_path: Path) -> tuple[Dict[str, str], Dict[str, str]]:

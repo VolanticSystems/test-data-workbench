@@ -3,7 +3,7 @@
 import pytest
 
 from test_data_workbench.core.template_generator import TeamTemplateGenerator
-from test_data_workbench.core.models import Table, Column, EntityType, ConstraintType
+from test_data_workbench.core.models import Table, Column, EntityType, ConstraintType, SchemaInfo
 
 
 class TestTeamTemplateGenerator:
@@ -104,6 +104,28 @@ class TestTeamTemplateGenerator:
         readme = gen.create_readme_template(demo_schema)
         assert "user" in readme.lower()
         assert "product" in readme.lower()
+
+    def test_readme_shows_row_count_when_known(self, gen):
+        schema = SchemaInfo(
+            "db",
+            [Table("users", [Column("id", "integer")], row_count=42, entity_type=EntityType.USER)],
+            [], [],
+        )
+        readme = gen.create_readme_template(schema)
+        assert "42 existing records" in readme
+
+    def test_readme_shows_unknown_not_none_when_row_count_missing(self, gen):
+        """Metadata-only deploys report row_count=None. The README used to
+        render this as the literal string "None existing records" - it
+        must now say "unknown" instead."""
+        schema = SchemaInfo(
+            "db",
+            [Table("users", [Column("id", "integer")], row_count=None, entity_type=EntityType.USER)],
+            [], [],
+        )
+        readme = gen.create_readme_template(schema)
+        assert "None existing records" not in readme
+        assert "row count unknown" in readme
 
     # -- Skill levels info --------------------------------------------------
 

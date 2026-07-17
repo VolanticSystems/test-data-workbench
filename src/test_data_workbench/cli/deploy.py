@@ -140,6 +140,9 @@ async def deploy(connection_string: str, output_dir: str, target_time: int = 90,
             border_style="green" if status_word == "within" else "yellow",
         ))
 
+        if result.constraint_check_summary:
+            console.print(result.constraint_check_summary)
+
         console.print("\n[bold green]Next steps:[/bold green]")
         console.print(f"1. Review generated files: [cyan]ls {output_dir}/[/cyan]")
         console.print(f"2. Validate a generator: [cyan]tdw validate {output_dir}/generators/<file>.py[/cyan]")

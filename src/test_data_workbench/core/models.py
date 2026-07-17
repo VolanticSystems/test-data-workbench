@@ -173,6 +173,11 @@ class AdaptationResult:
     analysis_time: float
     success: bool
     errors: List[str] = field(default_factory=list)
+    # One-line summary from the post-generation constraint check (see
+    # adaptation.constraint_check), e.g. "Constraint check: 12 checks
+    # passed". None when the check couldn't run (e.g. empty schema) or
+    # was skipped after a best-effort failure.
+    constraint_check_summary: Optional[str] = None
 
 
 @dataclass

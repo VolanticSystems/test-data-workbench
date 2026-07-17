@@ -729,7 +729,11 @@ python tools/generate_data.py --scenario load_testing
 
 ### Available Entities
 {%- for table in tables %}
+{%- if table.row_count is none %}
+- **{{ table.name }}** ({{ table.entity_type.value }}) - row count unknown
+{%- else %}
 - **{{ table.name }}** ({{ table.entity_type.value }}) - {{ table.row_count }} existing records
+{%- endif %}
 {%- endfor %}
 
 ## Team Contribution Guide

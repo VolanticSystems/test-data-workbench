@@ -177,6 +177,17 @@ class TestDeploy:
             source = py_file.read_text(encoding="utf-8")
             compile(source, str(py_file), "exec")
 
+    def test_constraint_check_summary_printed(self, demo_db_conn, tmp_path, capsys):
+        """`tdw deploy` runs the post-generation constraint check and
+        prints a one-line summary of the results."""
+        out_dir = tmp_path / "generated"
+        exit_code = main(["deploy", demo_db_conn, "--output", str(out_dir)])
+        assert exit_code == 0
+
+        captured = capsys.readouterr()
+        assert "Constraint check:" in captured.out
+        assert "checks passed" in captured.out
+
     def test_no_emoji_in_console_output(self, demo_db_conn, tmp_path, capsys):
         out_dir = tmp_path / "generated"
         main(["deploy", demo_db_conn, "--output", str(out_dir)])
