@@ -38,7 +38,7 @@ Quickstart
 
 .. code-block:: bash
 
-   pipx install git+https://github.com/VolanticSystems/test-data-workbench.git
+   pipx install test-data-workbench
 
    # Zero-setup: build a small SQLite shop database and run the full flow
    tdw demo --seed 42

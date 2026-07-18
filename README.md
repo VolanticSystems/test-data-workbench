@@ -17,7 +17,7 @@ Test Data Workbench reflects an unknown schema, classifies what each table repre
 ## Quickstart
 
 ```bash
-pipx install git+https://github.com/VolanticSystems/test-data-workbench.git
+pipx install test-data-workbench
 
 # Zero-setup demo: builds a small SQLite shop database and runs the full flow
 tdw demo --seed 42
@@ -121,7 +121,6 @@ Known limits, stated plainly:
 1. Constraint fidelity: arbitrary unique and composite keys, check constraints, tighter type mapping
 2. Streaming generation for large volumes, flat memory
 3. MySQL support; Parquet output
-4. PyPI release (until then, install from this repo as above)
 
 ## History
 

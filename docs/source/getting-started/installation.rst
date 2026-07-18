@@ -17,18 +17,13 @@ path in an isolated environment:
 
 .. code-block:: bash
 
-   pipx install git+https://github.com/VolanticSystems/test-data-workbench.git
+   pipx install test-data-workbench
 
 Or into an existing environment with ``pip``:
 
 .. code-block:: bash
 
-   pip install git+https://github.com/VolanticSystems/test-data-workbench.git
-
-.. note::
-
-   A PyPI release (``pip install test-data-workbench``) is on the roadmap. Until
-   then, install from the repository as above.
+   pip install test-data-workbench
 
 Optional extras
 ===============
@@ -37,7 +32,7 @@ PostgreSQL support pulls in the database driver:
 
 .. code-block:: bash
 
-   pip install "test-data-workbench[postgres] @ git+https://github.com/VolanticSystems/test-data-workbench.git"
+   pip install "test-data-workbench[postgres]"
 
 For development (running the test suite):
 
