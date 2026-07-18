@@ -88,6 +88,12 @@ Contents
    reference/api
    reference/testing
 
+.. toctree::
+   :maxdepth: 1
+   :caption: About the documentation
+
+   documentation-engineering
+
 Project information
 -------------------
 
