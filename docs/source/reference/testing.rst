@@ -5,10 +5,6 @@ Testing and Quality
 The test suite is treated as part of the product, not an afterthought. This
 page describes what it covers and the philosophy behind how it is structured.
 
-.. contents::
-   :local:
-   :depth: 1
-
 Scope
 =====
 

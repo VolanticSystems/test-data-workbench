@@ -11,10 +11,6 @@ the defensive fallback manager. The REST surface built on top of these
 modules is documented separately in ``/docs`` (Swagger UI) when the FastAPI
 app is running; see :doc:`../technologies/fastapi`.
 
-.. contents::
-   :local:
-   :depth: 1
-
 Core data models
 ==================
 

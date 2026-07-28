@@ -7,10 +7,6 @@ what makes generated test data useful. This chapter states them directly and
 connects each to how the tool behaves. It is deliberately scoped to ideas the
 tool actually implements; it does not survey techniques the tool does not use.
 
-.. contents::
-   :local:
-   :depth: 1
-
 Referential integrity is the hard part
 ======================================
 

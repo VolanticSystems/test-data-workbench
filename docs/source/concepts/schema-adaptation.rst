@@ -7,10 +7,6 @@ has never seen, it decides what each table represents and how its columns should
 be populated. This chapter describes how that inference works and, just as
 important, where it is fallible.
 
-.. contents::
-   :local:
-   :depth: 1
-
 Reflection first
 ================
 

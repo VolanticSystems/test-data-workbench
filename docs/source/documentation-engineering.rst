@@ -6,10 +6,6 @@ This documentation is built as engineering, with the same rigor as the code it
 describes. This page explains how, because how a system is documented is itself
 a signal of how it is built.
 
-.. contents::
-   :local:
-   :depth: 1
-
 Documentation held to a passing bar
 ===================================
 

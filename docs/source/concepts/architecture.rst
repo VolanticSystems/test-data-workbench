@@ -6,10 +6,6 @@ Test Data Workbench is a pipeline: a schema goes in one end, a directory of
 generator code comes out the other. The stages are separable and each has a
 single responsibility.
 
-.. contents::
-   :local:
-   :depth: 1
-
 The pipeline
 ============
 

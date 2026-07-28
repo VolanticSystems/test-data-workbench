@@ -7,10 +7,6 @@ generation kept the goal, realistic relational test data on demand, and changed
 the fundamental approach. The most interesting decision in the current
 generation is a reversal of the one that defined the first two.
 
-.. contents::
-   :local:
-   :depth: 1
-
 Three generations
 ==================
 

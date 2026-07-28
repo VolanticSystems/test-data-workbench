@@ -6,10 +6,6 @@ Three decisions shape everything else in Test Data Workbench. They are worth
 stating plainly, because they explain not just how the system works but why it
 declines to do certain things that competing tools do.
 
-.. contents::
-   :local:
-   :depth: 1
-
 Generated code is the product
 =============================
 

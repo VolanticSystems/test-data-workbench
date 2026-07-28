@@ -3,38 +3,17 @@ Test Data Workbench
 
 Point it at a database. Get realistic, relationally intact test data back.
 
-Test Data Workbench reflects an unknown schema, classifies what each table
-represents, and emits working Python generators for it: dependency-ordered,
-referentially consistent, and readable. The output is not a black box; it is
-plain generator code you can read, edit, and commit.
+Test Data Workbench connects to a database, reads its schema, works out what
+each table and column represents, and writes Python generators that produce
+plausible data for it. The generators come out as readable source you can edit
+and commit, insertion order respects foreign keys, and no real data is ever
+read, so nothing personal enters the pipeline.
 
-.. note::
+It supports SQLite and PostgreSQL, installs as a single command-line tool, and
+takes about a minute to try.
 
-   This documentation covers installation and usage, the design principles
-   behind the system, the technology stack it is built on, and the reasoning
-   that shaped its architecture. It describes the system as it actually
-   behaves. Where a capability is deliberately out of scope, the docs say so.
-
-What it is
-----------
-
-Most test-data tools ask you to describe your data first: write a config, a
-schema definition, a set of rules. Test Data Workbench inverts that. It reads
-the schema you already have, infers what each table and column means, and
-writes the generators for you. When it guesses wrong, you correct one line of
-ordinary Python rather than wrestle a configuration language.
-
-Three ideas define it, covered in :doc:`concepts/design-principles`:
-
-- **Generated code is the product.** The tool emits generator *source*, not
-  rows behind an API. You can diff it, extend it, and check it into your repo.
-- **Degrade, never fail.** Every generation path has a four-level fallback
-  ladder. An unrecognized table gets a plainer generator, not a stack trace.
-- **Determinism on demand.** A seed makes any run reproducible byte for byte,
-  so CI fixtures stay stable across machines.
-
-Quickstart
-----------
+Try it
+------
 
 .. code-block:: bash
 
@@ -47,8 +26,49 @@ Quickstart
    tdw analyze "sqlite:///shop.db"
    tdw deploy  "sqlite:///shop.db" --output ./generated --seed 42
 
-Contents
---------
+:doc:`getting-started/installation` covers the other install methods and the
+PostgreSQL extra.
+
+Where to go from here
+---------------------
+
+Every page stands on its own, so start wherever your question is.
+
+**Deciding whether this is the right tool.** :doc:`introduction/the-problem`
+explains why test data is harder than it looks and how the usual approaches
+fail. :doc:`introduction/the-approach` explains what this tool does instead and
+why it emits code rather than rows. :doc:`introduction/scope` is the honest
+boundary: who it is for, when it is the wrong choice, and what it will never do.
+
+**Getting it running.** :doc:`getting-started/installation` and
+:doc:`getting-started/quickstart`.
+
+**Understanding how it works.** :doc:`concepts/architecture` follows the
+pipeline end to end. :doc:`concepts/schema-adaptation` covers how an unknown
+schema is classified, :doc:`concepts/fallback-ladder` covers what happens when
+that classification fails, and :doc:`concepts/privacy` covers the data-access
+guarantees and their limits.
+
+**Looking up a specific technology.** :doc:`technologies/index` is a menu of
+the whole stack, one page each, covering what the library does here, the idea
+underneath it, the sharp edges, and verified links for going deeper.
+
+**Command and API details.** :doc:`reference/cli`, :doc:`reference/api`, and
+:doc:`reference/testing`.
+
+.. note::
+
+   These docs describe the system as it actually behaves. Where a capability
+   is deliberately out of scope, or an implementation has a limit worth
+   knowing, the relevant page says so rather than leaving it to be discovered.
+
+.. toctree::
+   :maxdepth: 2
+   :caption: Introduction
+
+   introduction/the-problem
+   introduction/the-approach
+   introduction/scope
 
 .. toctree::
    :maxdepth: 2
@@ -79,6 +99,19 @@ Contents
    :caption: Technology Stack
 
    technologies/index
+   technologies/python
+   technologies/packaging
+   technologies/sqlalchemy
+   technologies/pandas
+   technologies/faker
+   technologies/jinja2
+   technologies/rich
+   technologies/fastapi
+   technologies/uvicorn
+   technologies/pydantic
+   technologies/pyyaml
+   technologies/aiofiles
+   technologies/pytest
 
 .. toctree::
    :maxdepth: 2

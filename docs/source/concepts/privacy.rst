@@ -6,10 +6,6 @@ A tool you point at a production database has to be clear about what it reads.
 Test Data Workbench is metadata-first by design, and can be made metadata-*only*
 by a flag. This chapter states exactly what touches your rows and what does not.
 
-.. contents::
-   :local:
-   :depth: 1
-
 What the analyzer reads
 =======================
 

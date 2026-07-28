@@ -7,10 +7,6 @@ in :doc:`design-principles`. It is a fixed sequence of generation strategies,
 ordered from most domain-aware to most reliable, that every column descends
 until one of them produces a value.
 
-.. contents::
-   :local:
-   :depth: 1
-
 The four levels
 ===============
 

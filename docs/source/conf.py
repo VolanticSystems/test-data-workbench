@@ -36,22 +36,28 @@ language = "en"
 
 # -- HTML output -------------------------------------------------------------
 
-html_theme = "furo"
+html_theme = "sphinx_book_theme"
 html_static_path = ["_static"]
 html_title = "Test Data Workbench"
 
+# Sidebar order: search first, above the project title.
+html_sidebars = {
+    "**": [
+        "search-button-field.html",
+        "navbar-logo.html",
+        "icon-links.html",
+        "sbt-sidebar-nav.html",
+    ]
+}
+
 html_theme_options = {
-    "source_repository": "https://github.com/VolanticSystems/test-data-workbench/",
-    "source_branch": "main",
-    "source_directory": "docs/source/",
-    "footer_icons": [
-        {
-            "name": "GitHub",
-            "url": "https://github.com/VolanticSystems/test-data-workbench",
-            "html": "",
-            "class": "fa-brands fa-github",
-        },
-    ],
+    "repository_url": "https://github.com/VolanticSystems/test-data-workbench",
+    "repository_branch": "main",
+    "path_to_docs": "docs/source",
+    "use_repository_button": True,
+    "use_issues_button": True,
+    "use_edit_page_button": True,
+    "use_download_button": False,
 }
 
 # -- autodoc / napoleon ------------------------------------------------------

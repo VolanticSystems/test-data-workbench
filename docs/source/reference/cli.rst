@@ -6,10 +6,6 @@ All functionality is available through the single ``tdw`` command. Run
 ``tdw --help`` or ``tdw <command> --help`` for the authoritative, installed help
 text; this page is an overview.
 
-.. contents::
-   :local:
-   :depth: 1
-
 ``tdw analyze``
 ===============
 
