@@ -64,9 +64,10 @@ app.add_middleware(
 )
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=[
     "127.0.0.1", "localhost",
-    # Starlette cuts the host at the first colon, so this is every IPv6 address.
-    # An address, unlike a name, cannot be pointed here by someone else.
-    "[", *_extra_hosts])
+    # The IPv6 form of localhost. Older versions of Starlette cut the host at its
+    # first colon, which leaves "[" for any IPv6 address. That is safe too: an
+    # address, unlike a name, cannot be pointed here by someone else.
+    "[::1]", "::1", "[", *_extra_hosts])
 
 
 @app.middleware("http")
