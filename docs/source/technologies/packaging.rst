@@ -233,6 +233,7 @@ defines the target directly:
 .. code-block:: python
 
    def main(argv: Optional[Sequence[str]] = None) -> int:
+       ...
        parser = build_parser()
        args = parser.parse_args(argv)
        ...

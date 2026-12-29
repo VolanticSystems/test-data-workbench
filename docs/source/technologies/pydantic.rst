@@ -94,12 +94,12 @@ the common pattern, including composing one model inside another:
    class SchemaAnalysisRequest(BaseModel):
        """Request for schema analysis."""
        connection: DatabaseConnection
-       rapid_mode: bool = Field(True, description="Use rapid analysis for speed")
-       max_tables: Optional[int] = Field(20, description="Maximum tables to analyze")
+       metadata_only: bool = Field(False, description="Read structure only, never table contents")
+       database_schema: Optional[str] = Field(None, description="A database schema other than the default one")
 
-``Field(...)``, the Ellipsis as first positional argument, marks a field
-required; a concrete default, as on ``rapid_mode`` and ``max_tables``, makes
-it optional. The ``description`` on each field is not decoration: it is what
+A field without a default, or with ``Field(...)``, is required; a concrete
+default, as on ``metadata_only`` and ``database_schema``, makes it optional. The
+``description`` on each field is not decoration: it is what
 populates the parameter descriptions FastAPI writes into the generated
 OpenAPI schema, and therefore what a reader sees in ``/docs``. Response
 models mostly skip ``Field()`` and rely on bare annotations
@@ -126,14 +126,37 @@ attaching a worked example to the schema.
            }]
        })
 
-       connection_string: str = Field(..., description="Database connection string")
-       timeout: Optional[int] = Field(30, description="Connection timeout in seconds")
+       # Secret, so that the password in it never appears in a response or a log.
+       connection_string: SecretStr = Field(..., description="Database connection string")
+       timeout: int = Field(30, ge=1, le=300, description="Seconds to wait for a PostgreSQL connection")
 
 Because FastAPI builds its OpenAPI document straight from these models, that
 example shows up directly in the ``/docs`` Swagger UI without any separate
 documentation-writing step. It lives in the same file, next to the field
 definitions it illustrates, so a change to the shape and a change to its
 example are one edit rather than two that can drift apart.
+
+A secret that does not print itself
+-------------------------------------
+
+``connection_string`` in that model is a ``SecretStr``. Printing it, logging the
+model or putting it in a response shows ``**********``. Code that needs the value
+has to ask for it by name, ``get_secret_value()``, which makes every place that
+handles the password easy to find.
+
+The same model has the one custom validator in the project. It refuses a SQLite
+path on another machine, because opening one would make the server log in there:
+
+.. code-block:: python
+
+   @field_validator("connection_string")
+   @classmethod
+   def refuse_network_files(cls, value: SecretStr) -> SecretStr:
+       """A SQLite path on another machine would make this one log in there."""
+       scheme, _, path = value.get_secret_value().partition(":///")
+       if scheme.startswith("sqlite") and path.replace("\\", "/").startswith("//"):
+           raise ValueError("SQLite files on network paths are not supported")
+       return value
 
 Aliasing around a name collision
 ----------------------------------
@@ -146,7 +169,9 @@ Aliasing around a name collision
        """Request for test data generation."""
        model_config = ConfigDict(populate_by_name=True, json_schema_extra={...})
 
-       database_name: Optional[str] = Field(None, description="An analyzed database; the latest one if omitted")
+       analysis_id: Optional[str] = Field(None, description="Id returned by POST /v4/schema/analyze")
+       database_name: Optional[str] = Field(None, description="Database name, instead of analysis_id; ...")
+       seed: Optional[int] = Field(None, description="The same seed gives the same rows")
        scenario: str = Field("testing", description="Scenario that sets the counts when entities is omitted")
        entities: Optional[Dict[str, Annotated[int, Field(ge=1)]]] = Field(None, description="Table name to row count")
        format: Literal["json", "csv", "sql"] = Field("json", description="Output format")
@@ -177,7 +202,7 @@ Most path operations declare a ``response_model``:
 .. code-block:: python
 
    @router.post("/analyze", response_model=SchemaAnalysisResponse)
-   async def analyze_production_schema(request: SchemaAnalysisRequest):
+   def analyze_production_schema(request: SchemaAnalysisRequest):
 
 FastAPI reads the request parameter's annotation and the ``response_model``
 for every router it mounts, and builds the OpenAPI document from those two
@@ -187,9 +212,8 @@ through ``ConfigDict`` surface: FastAPI reads them off the model's
 configuration and attaches them to the matching operation in the schema.
 
 Not every path operation gives it a model to read. ``DELETE
-/v4/schema/analyze/cache`` and ``GET /v4/schema/status`` in ``schema.py``;
-and ``GET
-/v4/deployment/rapid/status``, ``GET /v4/deployment/rapid/{deployment_id}``,
+/v4/schema/analyze/cache`` and ``GET /v4/schema/status`` in ``schema.py``, and
+``GET /v4/deployment/rapid/status``, ``GET /v4/deployment/rapid/{deployment_id}``,
 and ``POST /v4/deployment/rapid/benchmark`` in ``deployment.py`` all return a
 plain ``dict`` literal with no ``response_model=`` argument at all. The root
 endpoint in ``api/main.py`` goes partway there, declaring
@@ -200,14 +224,9 @@ to show, and nothing validates the shape of what actually goes out.
 Validation error responses
 ----------------------------
 
-``api/main.py`` registers exception handlers for ``404`` and ``500``, each
-returning a custom JSON body with an ``error`` key and a suggestion, but
-nothing in the project intercepts a Pydantic validation failure. When a
-request body fails to build one of these models, for example a ``POST
-/v4/schema/analyze`` with no ``connection`` key, or a ``connection_string``
-that is not a string, FastAPI's default handling applies unmodified: an HTTP
-``422`` response shaped like this, one entry in ``detail`` per failing
-field, generated by ``pydantic-core``:
+When a request body fails to build one of these models, for example a ``POST
+/v4/schema/analyze`` with no ``connection`` key, the client gets an HTTP ``422``
+with one entry in ``detail`` per failing field:
 
 .. code-block:: json
 
@@ -216,21 +235,31 @@ field, generated by ``pydantic-core``:
        {
          "type": "missing",
          "loc": ["body", "connection"],
-         "msg": "Field required",
-         "input": {}
+         "msg": "Field required"
        }
      ]
    }
 
-That is a v2-shaped error: the ``type``, ``loc``, ``msg``, and ``input`` keys
-(and, in the full response, a ``url`` pointing at Pydantic's per-error-code
-documentation) are more structured than Pydantic v1's plainer error
-dictionaries. It is also a different failure mode from the
-``success: False`` responses described in :doc:`fastapi`: a ``422`` happens
-before an endpoint function's body runs at all, because the request never
-became a valid model in the first place, while a ``success: False``
-``SchemaAnalysisResponse`` happens after the request validated fine but the
-analysis itself failed.
+That is FastAPI's standard response with one thing taken out. Pydantic's errors
+also carry an ``input`` key with the value that was submitted, and FastAPI
+returns it by default. Here that value may be a connection string with a password
+in it, so ``api/main.py`` registers its own handler:
+
+.. code-block:: python
+
+   @app.exception_handler(RequestValidationError)
+   async def invalid_request_handler(request, exc):
+       """The standard response without the submitted values, which may include a password."""
+       return JSONResponse(status_code=422, content={"detail": [
+           {"type": error["type"], "loc": list(error["loc"]), "msg": error["msg"]} for error in exc.errors()
+       ]})
+
+A ``422`` of this kind is a different failure from the ``success: false``
+responses described in :doc:`fastapi`: it happens before an endpoint function's
+body runs at all, because the request never became a valid model in the first
+place. Some endpoints also answer ``422`` themselves, with a plain sentence in
+``detail``, for a request that is well-formed but asks for something that does
+not exist, such as an unknown table.
 
 The boundary between API models and internal models
 ------------------------------------------------------
@@ -241,25 +270,25 @@ Nothing constructed inside ``core`` or ``adaptation`` is a Pydantic model.
 An endpoint function is where the translation happens in both directions. In
 ``schema.py``, ``analyze_production_schema`` receives an already validated
 ``SchemaAnalysisRequest``, calls ``SchemaAnalyzer.analyze_production_schema``
-(which returns a dataclass ``SchemaInfo``), folds ``schema_info.tables`` into
+(which returns a dataclass ``SchemaInfo``), folds ``schema.tables`` into
 a plain ``dict`` of counts, and only then builds a ``SchemaAnalysisResponse``
 to return:
 
 .. code-block:: python
 
-   entity_type_counts = {}
-   for table in schema_info.tables:
-       entity_type = table.entity_type.value
-       entity_type_counts[entity_type] = entity_type_counts.get(entity_type, 0) + 1
+   entity_types = {}
+   for table in schema.tables:
+       entity_types[table.entity_type.value] = entity_types.get(table.entity_type.value, 0) + 1
 
    response = SchemaAnalysisResponse(
        success=True,
-       database_name=schema_info.database_name,
-       tables_found=len(schema_info.tables),
-       entity_types=entity_type_counts,
-       relationships_detected=len(schema_info.relationships),
-       analysis_time=schema_info.analysis_metadata.get('analysis_time', 0.0),
-       analysis_metadata=schema_info.analysis_metadata
+       analysis_id=analyses.new_id(),
+       database_name=schema.database_name,
+       tables_found=len(schema.tables),
+       entity_types=entity_types,
+       relationships_detected=len(schema.relationships),
+       analysis_time=elapsed,
+       analysis_metadata=schema.analysis_metadata,
    )
 
 Keeping that boundary sharp means Pydantic's validation and JSON-schema
@@ -290,25 +319,25 @@ whole.
 Closed sets of values are declared with ``Literal[...]``:
 ``GeneratorCreationRequest.skill_level``, ``DataGenerationRequest.format`` and
 ``ContributionValidationRequest.contribution_type``. A request with
-``"format": "xml"`` is refused with a ``422``. The exception is
-``RapidDeploymentRequest.output_preference``, a plain ``str`` whose description
-names three values and which accepts any text.
+``"format": "xml"`` is refused with a ``422``. ``scenario`` is a plain ``str``
+that the endpoint itself checks against the scenarios it has.
 
-A handful of fields are typed ``Dict[str, Any]`` or ``List[Dict[str, Any]]``:
+Unknown fields are ignored, which is Pydantic's default. A misspelled optional
+field, such as ``"metadata_olny": true``, therefore has no effect and gives no
+error. For that option in particular, check ``analysis_metadata.metadata_only``
+in the response.
+
+A handful of fields are typed ``Dict[str, Any]``:
 ``SchemaAnalysisResponse.analysis_metadata``, ``HealthCheckResponse.system_info``,
 ``DataGenerationResponse.data``. Pydantic confirms the outer shape and
 stops there; nothing checks what is inside. That is a reasonable choice for
 genuinely free-form metadata, but it also means the OpenAPI schema cannot
 describe those fields' actual contents.
 
-Most numeric fields carry no range constraint; the row counts in
-``DataGenerationRequest.entities``, which must be at least 1, are the exception.
-``DatabaseConnection.timeout``,
-``SchemaAnalysisRequest.max_tables``, and ``RapidDeploymentRequest.target_time``
-are plain ``int``/``Optional[int]`` with a default and nothing else.
-Pydantic 2.5 supports ``Field(gt=0)`` and similar bounds, and this codebase
-does not use them on any of these three, so a ``timeout`` of ``-30`` or a
-``target_time`` of ``0`` both validate without complaint.
+Numbers and texts that cost something are bounded: ``timeout`` is 1 to 300
+seconds, row counts in ``entities`` are at least 1, and submitted code is at most
+200,000 characters. ``RapidDeploymentRequest.target_time`` is not, so a target of
+``0`` validates. It is only a reporting threshold.
 
 Finally, as covered above, several path operations return a bare ``dict``
 with no ``response_model`` at all. For those routes none of Pydantic's
@@ -324,16 +353,16 @@ Learn more resources
   how ``BaseModel`` subclasses and field types are declared, on the docs
   version matching this project's ``pydantic>=2.5.0`` pin.
 - `Fields <https://pydantic.dev/docs/validation/2.5/concepts/fields/>`_:
-  the full ``Field()`` API, including the ``ge``/``gt``/``le``/``lt``
-  numeric constraints this project's models do not use.
+  the full ``Field()`` API, including the ``ge`` and ``le`` numeric constraints
+  and ``max_length``.
 - `Alias <https://pydantic.dev/docs/validation/2.5/concepts/alias/>`_:
   the mechanism behind ``DataGenerationRequest``'s ``alias="validate"``
   and ``populate_by_name``.
 - `Configuration <https://pydantic.dev/docs/validation/2.5/concepts/config/>`_:
   ``ConfigDict`` options, including ``json_schema_extra``.
 - `FastAPI: Handling Errors <https://fastapi.tiangolo.com/tutorial/handling-errors/>`_:
-  the default ``RequestValidationError``/422 behavior this project relies on
-  without overriding.
+  the default ``RequestValidationError``/422 behavior, and how to override it as
+  this project does.
 - `FastAPI: Response Model <https://fastapi.tiangolo.com/tutorial/response-model/>`_:
   how ``response_model=`` drives both response validation and the generated
   OpenAPI schema.

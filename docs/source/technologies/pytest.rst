@@ -18,11 +18,10 @@ and deployment path is ``async def``), and enough test files that plain
 would in a five-file project. pytest gives all three natively: fixtures,
 ``pytest-asyncio`` integration, and assertion introspection that reports
 what a failed ``assert`` actually compared, with no custom assertion
-methods to learn. The suite defines 354 test functions across 20 modules
-under ``tests/`` (more once parametrized cases are expanded), runs on every
-push across three Python versions and two operating systems, and it is the
-reason the project can claim its generated generators actually work rather
-than merely compile.
+methods to learn. The suite has 471 tests in 20 modules under ``tests/``,
+counting each parametrized case. It runs on every push across three Python
+versions and two operating systems, and it is the reason the project can claim
+that a database accepts the rows its generated code produces.
 
 The idea underneath
 --------------------
@@ -85,9 +84,10 @@ code that, when run, produces a value*. Asserting on the string is weak,
 because syntactically valid Python can still be behaviorally wrong.
 ``tests/test_generated_execution.py`` names this directly in its module
 docstring, and the fix it applies, actually executing the generated
-artifact, is the strongest form of testing a generator: closer in spirit to
+artifact, is a much stronger test: closer in spirit to
 an acceptance test of the generator's output than a unit test of the
-generator's text.
+generator's text. ``tests/test_insertable.py`` takes it to the end, and loads
+the output into a real database.
 
 How it fits this project
 -------------------------
@@ -110,11 +110,11 @@ in the same file:
 
 ``testpaths`` scopes collection to ``tests/``. The suite is organised as
 20 ``test_*.py`` modules plus one shared ``tests/conftest.py``, with no
-per-subdirectory ``conftest.py`` files, no separate ``unit/`` and
-``integration/`` trees, and one file, ``tests/test_postgres_integration.py``,
-that is real-database rather than SQLite-backed. Every module groups its
-tests into one or more ``class Test...:`` containers (20 files, each with
-at least one such class); pytest does not require this, it collects bare
+per-subdirectory ``conftest.py`` files and no separate ``unit/`` and
+``integration/`` trees. Two modules can use a PostgreSQL server,
+``test_postgres_integration.py`` and ``test_insertable.py``; everything else uses
+SQLite or no database. Most tests are grouped in ``class Test...:``
+containers. pytest does not require this, it collects bare
 ``def test_...`` functions equally well, but grouping by class here also
 groups the fixtures and helper methods those tests share.
 
@@ -166,28 +166,14 @@ defined inside a class is only visible to tests in that class).
 Testing generated code by executing it
 ----------------------------------------
 
-``tests/test_generated_execution.py`` exists because
-``tests/test_generator_factory.py`` only ever runs
-``compile(code, ..., "exec")`` on generated source, which proves the code
-parses and never calls ``generate()``. That gap let a real bug ship: a
-type-based fallback emitted a bare ``fake.xxx()`` expression, but only the
-user/customer template defines a module-level ``fake = Faker()``; every
-other template raised ``NameError`` the moment ``generate()`` actually ran.
-The fix is a small harness that ``exec``\s the generated source into an
-isolated namespace, pulls out the one class ending in ``Generator``, and
-then calls it for real:
+Checking that generated source passes ``compile(code, ..., "exec")`` proves that
+it parses, and nothing more. That gap once let a real bug ship: several templates
+used a name that only one of them defined, and raised ``NameError`` the moment
+``generate()`` ran. ``tests/test_generated_execution.py`` exists because of it.
+It executes the source in an isolated namespace, takes the one class ending in
+``Generator``, and calls it for real:
 
 .. code-block:: python
-
-   def _load_generator_class(code: str):
-       namespace: dict = {}
-       exec(compile(code, "<generated>", "exec"), namespace)
-       matches = [
-           value for key, value in namespace.items()
-           if key.endswith("Generator") and isinstance(value, type)
-       ]
-       assert len(matches) == 1, ...
-       return matches[0]
 
    def test_user_generator_executes(self, factory, user_table):
        schema = SchemaInfo("test", [user_table], [], [])
@@ -197,22 +183,36 @@ then calls it for real:
        records = generator_cls().generate(5)
        _assert_valid_records(records, user_table, 5)
 
-Every entity template (user, customer, product, order, review, generic,
-fallback) gets this same treatment, plus dedicated classes for sequential
-primary-key behavior (``TestSequentialPrimaryKeys``) and name-based
-temporal-column detection (``TestNameBasedTemporalDetection``), each again
-executing the generated class rather than reading its source text.
+       _assert_seed_determinism(generator_cls)
+
+The same treatment covers tables of each entity type, the simplified fallback,
+the numbering of primary keys, and dates in text columns.
+
+A record with the right keys can still be one that a database refuses.
+``tests/test_insertable.py`` therefore leaves the judgment to a database. It holds
+a dictionary of table definitions, and for each one deploys, runs the generated
+``generate.py`` as a subprocess, and executes the SQL it wrote against the same
+tables with foreign keys enforced:
+
+.. code-block:: python
+
+   conn.execute("PRAGMA foreign_keys = ON")
+   for script in scripts:
+       assert "INSERT" in script
+       conn.executescript(script)
+   assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+
+Adding a schema shape that causes trouble takes one more entry in the dictionary.
 
 asyncio_mode auto and testing async code
 ------------------------------------------
 
 ``asyncio_mode = "auto"`` tells pytest-asyncio to treat every ``async def
 test_...`` function as an asyncio test automatically, with no per-test
-marker required. 22 test functions across the suite are ``async def``, and
-every one of them uses ``async``/``await`` because the code under test is:
-``SchemaAnalyzer.analyze_production_schema`` and the CLI's ``analyze``/
-``deploy`` entry points are coroutines, so exercising them means awaiting
-them.
+marker required. 17 test functions in the suite are ``async def``, because the
+code under test is: ``SchemaAnalyzer.analyze_production_schema`` and
+``RapidAdapter.analyze_and_adapt`` are coroutines, so exercising them directly
+means awaiting them.
 
 .. code-block:: python
 
@@ -243,8 +243,7 @@ applied to any test in the suite, there is no ``-m slow`` or
 mechanism to select subsets exists (``pytest -m asyncio`` would run only
 the async tests, ``pytest -m "not slow"`` would skip anything tagged slow
 once something is), it is just unused today. The suite instead splits by
-*file*: the Postgres-only module is run as a separate, explicit invocation
-rather than filtered out of a combined run with a marker, see
+*file*: the PostgreSQL job in CI names the two modules it runs, see
 `Integration tests against a real database`_ below.
 
 ``pytest.mark.skipif`` is used for conditional skipping instead, gating an
@@ -262,9 +261,10 @@ test collected from that module, which is how
 ``tests/test_postgres_integration.py`` skips itself cleanly in any
 environment without the environment variable set, rather than erroring.
 
-``pytest.mark.parametrize`` is the suite's other marker, used for one thing:
-turning a long list of name/category pairs into individually reported test
-cases in ``tests/test_pii_detection.py``:
+``pytest.mark.parametrize`` is the suite's other marker. It turns a list of
+cases into individually reported tests: column names and their PII categories,
+declared types and their families, table definitions to deploy. From
+``tests/test_pii_detection.py``:
 
 .. code-block:: python
 
@@ -286,12 +286,11 @@ Mocking, and mostly not needing it
 ------------------------------------
 
 ``pytest-mock`` is a declared ``dev`` dependency, but its ``mocker`` fixture
-does not appear anywhere in ``tests/``. The only mock-adjacent imports in
-the whole suite are ``from unittest.mock import MagicMock`` in
-``tests/test_defensive_manager.py`` and ``tests/test_integration.py``, and
-neither file actually constructs a ``MagicMock`` anywhere, both imports are
-dead. Where the suite needs a substitute implementation, it writes a small,
-real class instead, a fake in Fowler's terms:
+does not appear anywhere in ``tests/``, and the two imports of ``MagicMock`` are
+unused. Where a test has to change something in the program, such as the clock or
+the working directory, it uses pytest's own ``monkeypatch``. Where it needs a
+substitute implementation, it writes a small, real class, a fake in Fowler's
+terms:
 
 .. code-block:: python
 
@@ -367,11 +366,10 @@ capture mechanism's ability to detect data access is what gives the
 negative assertion teeth.
 
 ``tests/test_postgres_integration.py`` goes one step further and tests
-against a real PostgreSQL server rather than SQLite, because SQLite and
-Postgres do not reflect identically (self-referential foreign keys, for
-one, mirrored deliberately in this test's schema). The whole module is
-gated behind an environment variable so the default local and CI run is
-unaffected:
+against a real PostgreSQL server rather than SQLite, because the two differ in
+types, in what reflection returns, and in how strictly they check a value. The
+whole module is gated behind an environment variable so the default local and
+CI run is unaffected:
 
 .. code-block:: python
 
@@ -382,11 +380,14 @@ unaffected:
        reason="TDW_TEST_POSTGRES_URL is not set - skipping real Postgres integration test",
    )
 
+The PostgreSQL cases in ``tests/test_insertable.py`` depend on the same variable.
+Each of those creates a database of its own on the server and drops it
+afterwards.
+
 Locally that means ``docker compose up -d`` (``docker-compose.yml`` at the
 repo root) plus exporting the variable; in CI, a dedicated ``postgres`` job
 in ``.github/workflows/ci.yml`` starts a ``postgres:16`` service container,
-waits on its health check, and runs
-``pytest tests/test_postgres_integration.py -v`` as its own step, separate
+waits on its health check, and runs the two modules, separate
 from the main SQLite-only matrix. It requires the ``postgres`` extra
 (``psycopg2-binary``), installed only in that job.
 
@@ -394,8 +395,7 @@ Determinism and seeded tests
 ------------------------------
 
 Reproducibility is treated as a property to assert on, not an assumption.
-``tests/test_generated_execution.py`` defines one small helper used across
-every generator-template test:
+``tests/test_generated_execution.py`` defines one small helper for it:
 
 .. code-block:: python
 
@@ -409,11 +409,14 @@ every generator-template test:
 primary keys, checking that a counter continues across multiple
 ``generate()`` calls on one instance (``[1, 2, 3]`` then ``[4, 5]``, not
 ``[1, 2, 3]`` then ``[1, 2]``), and that a non-integer (UUID) primary key is
-never coerced into that sequential strategy in the first place. This is the
-test-level half of the byte-level reproducibility described in
-:doc:`../concepts/design-principles`; the design document explains *why*
-determinism matters for CI fixtures, this suite is what actually checks it
-holds.
+never coerced into that sequential strategy in the first place.
+
+Two runs a moment apart on one machine do not prove much, though. Two tests in
+``tests/test_generator_factory.py`` go further. One moves the clock forward by
+400 days between the runs. The other compares seeded values with constants
+written in the test, so that a difference between operating systems or Python
+versions fails in the CI matrix. :doc:`../concepts/design-principles` explains
+*why* determinism matters for CI fixtures.
 
 The CI matrix
 ---------------
@@ -425,7 +428,7 @@ The CI matrix
 combinations, none of which touch Postgres. A separate ``coverage`` job runs
 once, on ``ubuntu-latest`` with Python 3.12, installing ``pytest-cov`` on
 top of the ``dev`` extra and running
-``pytest --cov=test_data_workbench --cov-report=term --cov-report=xml -q``,
+``python -m pytest --cov=test_data_workbench --cov-report=term --cov-report=xml -q``,
 uploading ``coverage.xml`` as a build artifact. The third job, ``postgres``,
 is described above. Nothing in the workflow fails the build on a coverage
 threshold; see `Sharp edges and limits`_.
@@ -443,15 +446,9 @@ opens the job output, not something CI will block on by itself.
 run "the fast subset" of this suite; every local ``pytest`` invocation runs
 everything under ``testpaths``.
 
-**pytest-mock is a dependency the suite does not use.** The ``mocker``
-fixture it provides is never requested. The two ``unittest.mock.MagicMock``
-imports that do exist are dead code, imported and never called. This is a
-defensible position, hand-written fakes are arguably a better fit for
-testing a fallback ladder than a generic mock object, but it does mean the
-dependency itself is currently unearned; either it should be used somewhere
-that benefits from call-assertion behavior a fake cannot give (verifying a
-generator was *not* called after a defensive fallback fires would be one
-candidate), or it could be dropped.
+**pytest-mock is a dependency the suite does not use.** Either it should be used
+somewhere that benefits from call assertions a fake cannot give, or it could be
+dropped.
 
 **Auto mode applies to every async test, project-wide, with no per-test
 opt-in.** ``asyncio_mode = "auto"`` treats every ``async def test_...``
@@ -465,24 +462,12 @@ Auto mode trades that guardrail for the convenience of never having to
 remember the decorator, which is a reasonable trade at this suite's current
 size and consistency, but it is a trade, not a free improvement.
 
-**Rigor is not even across the suite.** ``tests/test_generated_execution.py``
-and ``tests/test_metadata_only.py`` are recent, tightly targeted, and each
-exists because of a specific bug or specific claim ("zero SQL against table
-data") that needed proof. ``tests/test_integration.py`` is older and looser:
-assertions like ``assert len(generator_set.generators) >= 2`` and
-``assert result.valid or len(result.errors) == 0`` tolerate a wider range of
-outcomes than the newer files' exact-value assertions. It still
-adds coverage, but a reader leaning on it as a model for how to write a new
-test should look at ``test_generated_execution.py`` or ``test_metadata_only.py``
-instead.
-
-**Nothing in src/ is measurably thin from the outside.** Every module
-that ``tests/`` names a file after (``schema_analyzer``, ``generator_factory``,
-``defensive_manager``, ``constraint_check``, ``validators``, ``template_generator``,
-``config_builder``, ``feature_flags``, ``rapid_deployment``,
-the API and CLI layers) has a corresponding test module. Whether every branch
-inside those modules is actually exercised is exactly what the uncapped
-coverage job would answer and does not enforce; see the first point above.
+**Rigor is not even across the suite.** ``tests/test_integration.py`` is older
+and looser than the rest: assertions like
+``assert len(generator_set.generators) >= 2`` and
+``assert result.valid or len(result.errors) == 0`` tolerate a wide range of
+outcomes. A reader looking for a model for a new test should look at
+``test_insertable.py`` or ``test_metadata_only.py`` instead.
 
 **No property-based testing.** Every test in the suite is example-based, a
 concrete input mapped to a concrete expected output, including the large
@@ -491,7 +476,7 @@ There is no Hypothesis (or similar) dependency and no generated-input
 fuzzing anywhere in ``tests/``. For a project whose core claim is that it
 adapts correctly to *arbitrary* schemas, the schemas actually exercised in
 tests are all hand-written and small; a schema shape nobody thought to write
-a fixture for is untested by construction.
+down is untested by construction.
 
 Learn more resources
 ----------------------

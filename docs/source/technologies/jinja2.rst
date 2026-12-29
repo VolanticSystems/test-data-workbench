@@ -10,10 +10,9 @@ Test Data Workbench's entire value proposition, laid out in
 Python source for each table, not rows and not a configuration DSL. Something
 has to turn a table's shape (its columns, types, keys, and relationships) into
 working Python text, correctly, for however many tables a connected database
-has, in several structurally different shapes: a specialized template for
-recognized entity types, a generic template for unrecognized ones, a
-minimal always-works fallback, and three separate skill-level starting points
-for human contributors. Building that many code shapes out of manual string
+has. The class differs from table to table: some need bookkeeping for unique
+columns, some refer to parent rows, some to themselves. Building that out of
+manual string
 concatenation or nested f-strings would mean re-deriving loop and conditional
 logic in string form by hand, every time. A templating engine that already
 understands loops, conditionals, and variable substitution over text is the
@@ -39,8 +38,9 @@ person can read, fix, and keep, with no hidden runtime model standing behind
 it. It costs synchronization: a rendered generator reflects the schema at the
 moment ``tdw deploy`` ran and nothing after. Add a column to the live
 database tomorrow and the generator file on disk does not know until someone
-reruns generation, and rerunning overwrites whatever hand edits were made in
-the meantime. The generated artifact is a snapshot, not a live view.
+reruns generation. ``deploy`` refuses to overwrite existing files, so that a
+rerun cannot destroy hand edits by accident; the usual way is to deploy into a new
+directory and compare. The generated artifact is a snapshot, not a live view.
 
 The alternative worth naming is building the output from an AST module
 instead of text: constructing ``ast.FunctionDef`` and ``ast.Assign`` nodes
@@ -61,287 +61,158 @@ resemblance to the class it produces.
 How it fits this project
 =========================
 
-Two modules do all the rendering. ``src/test_data_workbench/adaptation/generator_factory.py``'s
-``GeneratorFactory`` renders the actual per-table generator source: for each
-``Table`` discovered by :doc:`sqlalchemy` reflection, it picks a specialized
-template (user, product, order, review) or falls back to a generic one,
-computes a small context dict in plain Python (class name, per-column
-generator expressions, a handful of booleans describing what helper methods
-the class needs), and calls ``.render()`` to get finished Python text.
-``src/test_data_workbench/core/template_generator.py``'s
-``TeamTemplateGenerator`` uses the same mechanism for a different audience:
-copy-paste-and-edit starting points for team contributors at three skill
-levels, a scenario YAML template, and a generated project README. ``tdw
-deploy <connection>`` (``cli/deploy.py``, via ``RapidAdapter``) is the command
-that ties this to a real database and writes the rendered files to disk.
+Two modules do all the rendering. ``adaptation/generator_factory.py`` holds one
+template, ``_GENERATOR``, from which every table's generator is made.
+``core/template_generator.py`` holds three: the runner script ``generate.py``,
+the output directory's ``README.md``, and the starting points for writing a
+generator by hand, which are one template with three levels.
+
+``tdw deploy`` ties this to a real database and writes the rendered files to
+disk.
 
 Inline ``Template``, not a configured environment
 ===================================================
 
 Neither module builds a Jinja2 ``Environment`` with a ``FileSystemLoader``
-pointed at template files on disk. Both import ``jinja2.Template`` directly
-and construct it from an inline triple-quoted string, right next to the
-Python that computes what goes into it:
+pointed at template files on disk. Both create ``jinja2.Template`` objects from
+triple-quoted strings at module level:
 
 .. code-block:: python
 
    from jinja2 import Template
 
-   template = Template('''
-   from faker import Faker
+   _GENERATOR = Template('''\
    ...
    class {{ class_name }}Generator:
-       ...
+       """Generates rows for the table named in TABLE.
+   ...
    ''')
-   return template.render(class_name=..., columns=..., ...)
 
-Every generator-producing method in ``GeneratorFactory``
-(``_create_user_generator``, ``_create_product_generator``,
-``_create_order_generator``, ``_create_review_generator``,
-``_create_generic_generator``, ``_create_fallback_generator``) follows this
-shape. Keeping the template string and the Python that feeds it in the same
-method keeps each generation strategy self-contained and easy to find, at the
-cost of losing syntax highlighting on the embedded template text and of
-Jinja2 re-parsing the string on every call rather than compiling it once at
-import time. For templates this small, rendered once per table per ``tdw
-deploy`` run, that parsing cost is not something the project has needed to
-optimize away.
+There are no ``.j2`` files anywhere in the repository. The template sits next to
+the Python that feeds it and is parsed once, when the module is imported. The
+cost is losing syntax highlighting on the embedded text.
 
-No autoescaping, and rightly so
-================================
+The template decides the shape, Python decides the values
+==========================================================
 
-Nothing in this codebase sets ``autoescape``. There is no
-``Environment(autoescape=True)``, no ``select_autoescape()``, and every
-``Template(...)`` call in ``generator_factory.py`` and
-``template_generator.py`` uses the plain constructor with no autoescape
-argument at all. Jinja2's own default for that constructor is autoescape
-off; the project gets that behavior by never touching the setting, not by
-deliberately disabling something.
+The template contains no knowledge of types or column names. By the time it is
+rendered, Python has settled the expression for every column, and the template
+only places them:
 
-That default is correct here, and turning it on would be an active bug.
-Autoescaping exists to stop a value like ``<script>`` or a stray ``&``,
-``"``, or ``'`` from being interpreted as markup once it lands in a browser,
-by rewriting those characters into HTML entities (``'`` becomes ``&#39;``,
-``<`` becomes ``&lt;``, and so on). None of that transformation means
-anything to the Python interpreter that will eventually run this project's
-output. An ``&#39;`` inside a Python string literal is not an apostrophe to
-the Python parser, it is four literal characters. If autoescape were on, a
-rendered ``'{{ column.name }}'`` whose column happened to contain an
-apostrophe, or an ``{{ entity_type }}`` value rendered anywhere in the
-output, would come back with HTML-entity noise baked into what needs to be
-valid Python. HTML escaping does not make code generation safer; it corrupts
-it, because the two output formats have entirely different ideas of what
-character needs protecting from what.
+.. code-block:: jinja
+
+       row = {
+   {%- for column in columns %}
+           {{ column.name }}: {{ column.expression }},
+   {%- endfor %}
+       }
+
+``column.expression`` is source text such as ``self.fake.email()``, chosen by
+``value_expression`` in ``core/values.py`` (see :doc:`faker`). Keeping those
+decisions out of the template means they can be tested one at a time, without
+rendering anything.
+
+What the template does decide is which parts of the class exist. A table without
+unique columns gets a short ``_next_row``. A table with them gets the loop that
+retries on a collision:
+
+.. code-block:: jinja
+
+       def _next_row(self) -> Dict[str, Any]:
+   {%- if unique %}
+           for _ in range(1000):
+               row = self._row(self._count + 1)
+               ...
+   {%- else %}
+           row = self._row(self._count + 1)
+   {%- endif %}
+
+In the same way, the helpers ``_parent``, ``_date`` and ``_datetime`` and the
+imports they need appear only in modules that use them. A person who opens the
+file finds nothing in it that the table does not need.
 
 Whitespace control shapes the emitted Python
 ==============================================
 
 In HTML, the whitespace ``{% if %}``/``{% endif %}`` tags leave behind is
 cosmetic: a browser collapses it. In generated Python, indentation is the
-block structure itself, so the same whitespace is load-bearing. These
-templates use Jinja2's trim markers (``{%-`` and ``-%}``) throughout to
-control exactly what whitespace survives into the output.
+block structure itself, so the same whitespace is load-bearing. The leading
+``{%-`` in the examples above removes the line break and indentation before the
+tag, so the tag's own line leaves nothing behind in the output, whether or not
+its block is rendered.
 
-The simplest pattern is an optional line inside a fixed block. In
-``_create_user_generator``, the sequential primary-key counter only appears
-when ``has_sequential_pk`` is true, and it is written so that when it is
-false, no blank line or stray indentation is left behind:
+Getting this wrong does not just look untidy. A misplaced marker joins two
+statements on one line or puts one at the wrong depth, and the module no longer
+compiles.
 
-.. code-block:: jinja
+No autoescaping, and rightly so
+================================
 
-       self.fake = Faker()
-       self._generated_emails = set()
-   {%- if has_sequential_pk %}
-       self._pk_counter = 0
-   {%- endif %}
-       if seed is not None:
+Nothing in this codebase turns on ``autoescape``, and Jinja2 leaves it off by
+default. That is correct here. Autoescaping replaces characters such as ``'`` and
+``<`` with HTML entities, to stop a value from being interpreted as markup in a
+browser. In a Python file, ``&#39;`` is not an apostrophe but five literal
+characters. HTML escaping does not make code generation safer; it corrupts it,
+because the two formats have entirely different ideas of what needs protecting
+from what.
 
-A subtler pattern shows up in ``template_generator.py``'s per-column
-generator bodies, where the same ``return`` statement has to land at a fixed
-eight-space indent regardless of which branch of an ``if``/``elif``/``else``
-chain fires:
+Something else has to do the job, then, and that is the next section.
 
-.. code-block:: jinja
+Database names are untrusted input
+===================================
 
-       def _generate_{{ column.name }}(self, index: int):
-           """Generate value for {{ column.name }} column."""
-           {% if 'id' in column.name -%}
-           return index + 1
-           {%- elif 'name' in column.name -%}
-           return {{ name_expression(column.name, table_name) }}
-           {%- elif 'email' in column.name -%}
-           return self.fake.email()
-           {%- else -%}
-           return self.fake.text(max_nb_chars=50)  # Placeholder
-           {%- endif %}
+The templates are written by this project, but the data flowing into them comes
+from an external database. A table or column name can contain quotes, line breaks
+or whatever else its creator put there. Pasted between quotes in a template,
+such a name could end the string and continue as code, which would run as soon as
+the generator does.
 
-Here the opening ``{% if %}`` deliberately keeps its leading whitespace (no
-``-`` on the left), so the indentation already sitting in the template source
-before the tag becomes the indentation of whichever ``return`` line actually
-fires. The trailing ``-%}`` and leading ``{%-`` on every other tag strip the
-newlines the tags would otherwise leave, so the ``if``/``elif``/``else``
-lines themselves contribute nothing to the output; only the chosen
-``return`` statement, at its already-correct indent, survives. Getting this
-wrong does not just look untidy, since :doc:`../concepts/design-principles`
-treats the generated file as something a person reads and edits, uneven or
-misindented output would directly undermine the property the whole
-generation strategy is built on.
+So no database name is pasted. A name reaches generated code in one of two ways:
 
-Variables passed into the templates
-====================================
+- **As a string literal made by** ``repr()``. The template receives the finished
+  literal, quotes and escapes included, which is why it says
+  ``{{ column.name }}`` and not ``'{{ column.name }}'``.
+- **As an identifier made by** ``core/identifiers.py``, for file, module and
+  class names. ``module_name`` keeps only ASCII letters, digits and underscores,
+  and avoids Python keywords and the names that Windows reserves.
+  ``order-details`` becomes ``order_details.py`` and ``OrderDetailsGenerator``.
+  If two names come out the same, the later one gets a number.
 
-Every ``.render()`` call passes a small, purpose-built context computed in
-plain Python immediately beforehand, never the ``Table``/``Column`` schema
-objects wholesale. ``GeneratorFactory`` typically builds a ``columns`` list
-of plain dicts, one per column, each with a ``name`` and an already-decided
-``generator`` expression string:
+.. code-block:: python
 
-.. code-block:: jinja
+   columns=[{"name": repr(c.name), "expression": expressions[c.name]} for c in columns],
 
-           for _ in range(count):
-               record = {
-   {%- for column in columns %}
-                   '{{ column.name }}': {{ column.generator }},
-   {%- endfor %}
-               }
-
-``column.generator`` is not template logic; it is a plain Python string such
-as ``"self.fake.email()"`` or ``"self._get_reference_id('categories')"``,
-decided entirely in Python (``_get_column_generator``,
-``_infer_reference_table``, ``_fk_relationships_for_table``) before render
-time and interpolated into the output verbatim. The template performs no
-dispatch of its own here; it substitutes a value someone else already chose.
-
-``core/template_generator.py``'s templates instead pass the real ``Column``
-dataclass objects through and address their fields the same way,
-``column.data_type``, ``column.nullable``, ``column.is_foreign_key``. That
-works because Jinja2's ``.`` operator tries attribute access first and falls
-back to item lookup: ``column.name`` resolves identically whether ``column``
-is a dict with a ``"name"`` key or a dataclass instance with a ``name``
-attribute. The two modules lean on opposite ends of that convenience without
-either one being wrong. Other context values vary by call site:
-``class_name`` and ``entity_type`` (single strings), ``has_sequential_pk``,
-``uses_reference_helper``, and ``uses_self_reference_helper`` (booleans
-computed from the schema), and, for the scenario and README templates,
-``business_case``, ``entities``, ``default_counts``, and ``tables``.
-
-Conditional blocks that change the generated class shape
-==========================================================
-
-The generic-generator template (``_create_generic_generator``) is where
-conditionals stop being decoration and start doing real structural work.
-Whether the generated class's ``__init__`` accepts a ``reference_data``
-parameter at all, and which helper methods it defines, is decided by
-booleans computed in Python and threaded into the template:
-
-.. code-block:: jinja
-
-       def __init__(self, {% if has_relations %}reference_data: Dict[str, List[Any]] = None, {% endif %}seed: Optional[int] = None):
-           self.fake = Faker()
-   {%- if has_relations %}
-           self.reference_data = reference_data or {}
-   {%- endif %}
-   {%- if uses_self_reference_helper %}
-           self._self_generated: Dict[str, list] = {}
-   {%- endif %}
-
-A table with no foreign keys gets a generator with a plain, no-argument
-constructor. A table with an ordinary foreign key to another table gets a
-``reference_data`` parameter and a ``_get_reference_id`` helper. A table with
-a self-referential foreign key (the method's own docstring gives
-``categories.parent_id -> categories.id`` as the example) additionally gets a
-``_self_generated`` cache and a ``_self_reference_id`` helper that picks an
-already-generated value from earlier in the same batch, or ``None`` for the
-first rows, rather than pointing at a row that does not exist yet. The same
-``{% if columns %} ... {% else %} ... {% endif %}`` shape appears in
-``template_generator.py``'s beginner template, which degrades to a plain
-``id``/``name``/``created_at`` record shape when no ``Table`` was passed in
-at all. In both cases the template is choosing between materially different
-class shapes, not filling blanks in one fixed skeleton.
-
-Where the templates actually live
-====================================
-
-There are no ``.j2`` or ``.jinja`` files anywhere in this repository, and no
-``FileSystemLoader``. Every Jinja2 template is an inline Python string
-literal, and there are exactly two places to find them:
-``core/template_generator.py`` and ``adaptation/generator_factory.py``.
+Expressions are built from fixed text, numbers and ``repr()`` only. The table's
+name also does not appear in comments or docstrings; the class describes itself
+as generating rows "for the table named in TABLE", and ``TABLE`` is a string
+literal like the others. ``tests/test_hostile_input.py`` deploys a database full
+of hostile names and checks that nothing in them runs.
 
 Sharp edges and limits
 =======================
 
-**Templates here are project-authored, not user-supplied, and that is what
-makes the setup safe.** Every ``Template(...)`` call renders a string
-written by this project's own developers. The usual Jinja2 threat model,
-where a hostile or careless template author could use Jinja's Python-like
-expression syntax to reach unsafe attributes or methods, does not apply,
-because nobody outside the project ever gets to write a template. That
-assumption would break the moment a template stopped being fixed project
-code, for instance if a future feature let a user supply their own scenario
-template or contribution scaffold. Jinja2 ships
-``jinja2.sandbox.SandboxedEnvironment`` for exactly that situation, and
-nothing in this codebase uses it today, because nothing in this codebase
-needs it today.
+**Jinja2 does not know that it is writing Python.** ``.render()`` will hand back
+a broken module without complaint. ``create_generators_from_schema`` therefore
+compiles every result, and replaces one that does not compile with a simplified
+generator, with a warning. After that the constraint check runs every generator
+once. Neither proves that the values are right, but a module that cannot run does
+not go unnoticed.
 
-**The data flowing into templates is a different story: some of it comes
-from a real, external database.** ``SchemaAnalyzer._analyze_table``
-(see :doc:`sqlalchemy`) builds every ``Column`` directly from
-``inspector.get_columns(table_name)`` against whatever connection string
-``tdw deploy`` was pointed at. ``Column.name`` is a bare ``str`` field with
-no validation, and nothing between reflection and ``.render()`` sanitizes
-it. In ``generator_factory.py`` that name only ever appears quoted, as a
-dict key or a string argument (``'{{ column.name }}': ...``), so the risk
-there is narrow: a column name containing a single quote would break the
-Python string literal it lands in, but nothing worse. In
-``template_generator.py`` the same name is used unquoted, as part of an
-actual method identifier, ``def _generate_{{ column.name }}(self, ...):``.
-A column named with a hyphen, a space, or a leading digit, all of which are
-legal in more than one real database's column-naming rules, would render a
-syntactically invalid Python method definition. Autoescaping would not have
-prevented this either way; it targets HTML-unsafe characters, not
-Python-unsafe ones.
+**A template is harder to read than its output.** ``_GENERATOR`` combines
+several conditions, and nobody can see at a glance what a given table will get.
+Read a generated file first, then the template.
 
-**Nothing checks that the rendered text is valid Python before returning
-it.** Jinja2 is a text engine; it has no concept of Python syntax and
-``.render()`` will happily hand back a broken method definition. The
-project's automated safety net is downstream and real, not aspirational:
-``tests/test_generator_factory.py::test_generated_code_compiles`` runs
-``compile(code, ..., "exec")`` on every rendered generator for the test
-fixtures, and ``tests/test_generated_execution.py`` goes further, executing
-the generated source and actually calling ``.generate()`` on it for every
-template kind (user, customer, product, order, review, generic, and
-fallback), asserting on the resulting records. That file's own docstring
-describes a real bug this caught: a type-based fallback that emitted a bare
-``fake.xxx()`` call which only worked in the one template that happened to
-define a module-level ``fake``, and raised ``NameError`` in every other
-template the moment ``generate()`` actually ran, a defect
-``compile()``-only checking could never have caught. At deploy time,
-``adaptation/constraint_check.py``'s ``generate_sample_dataset`` execs
-rendered generator code again to build a sample dataset for its constraint
-report, but that path is explicitly best-effort: a table whose source fails
-to exec is silently skipped rather than surfaced as a failure, by design, so
-that one bad generator does not take down the rest of a deploy's reporting.
-Separately, ``core/validators.py``'s ``GeneratorValidator`` does run
-``ast.parse`` and a set of quality-gate checks, but it is wired to the
-``tdw validate`` CLI command for reviewing team-submitted contribution
-files, not into the schema-driven generation path itself.
-
-**Logic embedded in templates has a real maintainability cost.** The
-generic-generator template folds three independent booleans
-(``has_relations``, ``uses_reference_helper``, ``uses_self_reference_helper``)
-into overlapping conditional blocks that each change part of the
-constructor signature or the method list. Reading what a specific table's
-generator will actually look like means mentally executing the template
-against that table's schema rather than reading a fixed class body; the
-method's own docstring exists in prose largely because the branching is not
-obvious from the template text alone.
+**The starting points are deliberately plain.** The templates in
+``generators/templates/`` do not check for uniqueness. The intermediate and
+advanced ones have a helper for foreign keys, ``_reference``, and leave it to you
+to use it.
 
 Learn more resources
 =====================
 
 **Official documentation**
 
-- `Template Designer Documentation <https://jinja.palletsprojects.com/en/stable/templates/>`_: the full reference for whitespace control (``{%-``/``-%}``), variable and attribute access, and the conditional and loop syntax these templates use throughout.
+- `Template Designer Documentation <https://jinja.palletsprojects.com/en/stable/templates/>`_: the full reference for whitespace control, variable and attribute access, and the conditional and loop syntax these templates use throughout.
 - `API <https://jinja.palletsprojects.com/en/stable/api/>`_: documents the ``Template`` and ``Environment`` classes, including the autoescape default this project relies on simply by never overriding it.
 - `Sandbox <https://jinja.palletsprojects.com/en/stable/sandbox/>`_: describes ``SandboxedEnvironment``, the mechanism this project would need if it ever rendered a template written by someone other than the project itself.
 

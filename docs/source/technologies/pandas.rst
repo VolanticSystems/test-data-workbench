@@ -7,12 +7,13 @@ Why pandas
 
 ``schema_analyzer.py`` is the one file in this project that ever looks at
 actual row data rather than a database's own catalog of tables and columns
-(that catalog-only work is SQLAlchemy's job, see :doc:`sqlalchemy`). When
+(see :doc:`sqlalchemy`). When
 ``metadata_only`` is left at its default of ``False``,
 ``SchemaAnalyzer._detect_business_rules`` samples up to 100 rows from each
 of the first five analyzed tables and asks a per-column question of each
 sample: does this column look like it holds email addresses or phone
-numbers, or do its numbers all fall between 0 and 100. Primary and foreign
+numbers, or do its numbers all fall between 0 and 100. The answers are shown to
+the user and do not influence the generated code. Primary and foreign
 keys are left out, since their values identify rows rather than describe them.
 ``pandas.read_sql`` is the function that turns a SQLAlchemy query result
 into something that already has that per-column shape, typed columns, a
@@ -99,8 +100,10 @@ Reading a sampled query into a DataFrame
 
    for table in tables[:5]:  # Limit for rapid analysis
        try:
+           # Sample data for pattern detection
            with engine.connect() as conn:
-               query = text(f'SELECT * FROM "{table.name}" LIMIT 100')
+               query = sa.select(*(sa.column(c.name) for c in table.columns)).select_from(
+                   sa.table(table.name, schema=schema)).limit(100)
                df = pd.read_sql(query, conn)
 
                if not df.empty:
@@ -109,19 +112,18 @@ Reading a sampled query into a DataFrame
        except Exception:
            continue
 
-``pd.read_sql(query, conn)`` takes the SQLAlchemy ``text()`` query and the
-open connection, executes it, and returns the result as a DataFrame, one
-column per selected database column, capped at 100 rows by the query's own
-``LIMIT 100``. The surrounding loop caps the table count too:
+The query is built from SQLAlchemy objects rather than from a string, so that
+table and column names are quoted correctly whatever they contain.
+``pd.read_sql(query, conn)`` executes it on the open connection and returns the
+result as a DataFrame, one column per selected database column, capped at 100
+rows by the query's own ``LIMIT``. The surrounding loop caps the table count too:
 ``tables[:5]`` means at most five DataFrames are built per analysis run,
 each holding at most 100 rows. ``df.empty`` is checked before doing
 anything further, so a table whose sample comes back with zero rows is
 skipped rather than handed to ``_analyze_data_patterns``. Any exception
 during either the connect or the read, a permissions error, a locked
-table, aborts that one table's rule detection and moves on to the next;
-nothing is logged or recorded about the failure, the same bare
-``except Exception`` pattern this file uses elsewhere for reflection
-failures (see :doc:`sqlalchemy`).
+table, aborts that one table's rule detection and moves on to the next.
+Nothing is logged or recorded about the failure.
 
 Column-by-column pattern detection
 ----------------------------------------------------------------------
@@ -222,10 +224,8 @@ flag; only the work behind it is conditional.
 **The same job would plainly fit in the standard library.** Nothing in
 ``_detect_business_rules`` or ``_analyze_data_patterns`` needs a
 DataFrame's alignment, joins, or grouping. This is not a hypothetical
-rewrite: the same file already samples row data without pandas elsewhere.
-``_get_sample_values`` and ``_estimate_row_count``, two other methods in
-this same ``schema_analyzer.py``, query row data using plain
-``conn.execute(query)`` and Python. The exact same approach would work
+rewrite: ``_count_rows``, in this same ``schema_analyzer.py``, queries the
+database using plain ``conn.execute(query)``. The same approach would work
 here: transpose the row objects ``conn.execute(query)`` already returns
 into per-column lists, filter ``None`` values with a list comprehension in
 place of ``dropna()``, slice the first five values in place of ``.head()``,

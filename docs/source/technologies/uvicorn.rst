@@ -88,14 +88,13 @@ running holds the loop's single thread until it either finishes or reaches a
 real ``await``. A synchronous, blocking call sitting inside an ``async def``
 function behaves identically from the loop's point of view: nothing about
 writing ``async def`` makes an ordinary blocking call yield control on its
-own. See `FastAPI defines the application, Uvicorn serves it`_ and `Sharp
-edges and limits`_ for where this happens concretely in this project.
+own. See `Sharp edges and limits`_ for how this project deals with that.
 
 How it fits this project
 -------------------------
 
-Uvicorn's entire footprint in this codebase is the ``if __name__ ==
-"__main__":`` block at the bottom of ``api/main.py``. There is no
+Uvicorn's entire footprint in this codebase is the ``main()`` function at the
+bottom of ``api/main.py``. There is no
 ``tdw serve`` subcommand and no console-script entry for the API in
 ``pyproject.toml``'s ``[project.scripts]``; the ``tdw`` CLI is the primary
 interface, and starting the HTTP server is a separate, explicit action a
@@ -107,51 +106,46 @@ file, running the one ``app`` object that file builds.
 Starting the server
 ~~~~~~~~~~~~~~~~~~~~
 
-The dev-runner block parses four flags and passes them straight to
-``uvicorn.run()``:
+``python -m test_data_workbench.api.main`` calls that function. It parses its
+options, checks the address, and hands over to Uvicorn:
 
 .. code-block:: python
 
-   if __name__ == "__main__":
-       import argparse
+   parser = argparse.ArgumentParser(description="Run Test Data Workbench API")
+   parser.add_argument("--host", default="127.0.0.1", help="Address to listen on")
+   parser.add_argument("--port", type=int, default=8000, help="Port to listen on")
+   parser.add_argument("--reload", action="store_true", help="Restart when the code changes")
+   parser.add_argument("--log-level", default="info", help="Log level")
+   parser.add_argument("--allow-remote", action="store_true",
+                       help="Permit an address that other machines can reach. There is no authentication")
+   args = parser.parse_args(argv)
+   ...
+   uvicorn.run(
+       "test_data_workbench.api.main:app",
+       host=args.host,
+       port=args.port,
+       reload=args.reload,
+       log_level=args.log_level,
+   )
 
-       parser = argparse.ArgumentParser(description="Run Test Data Workbench API")
-       parser.add_argument("--host", default="127.0.0.1", help="Host to bind to")
-       parser.add_argument("--port", type=int, default=8000, help="Port to bind to")
-       parser.add_argument("--reload", action="store_true", help="Enable auto-reload for development")
-       parser.add_argument("--log-level", default="info", help="Log level")
-
-       args = parser.parse_args()
-
-       uvicorn.run(
-           "test_data_workbench.api.main:app",
-           host=args.host,
-           port=args.port,
-           reload=args.reload,
-           log_level=args.log_level
-       )
-
-``--port`` defaults to ``8000``, matching Uvicorn's own default. ``--log-level``
-defaults to ``"info"``, also matching Uvicorn's own default, so this argument
-mostly exists to let an operator turn it up (``debug``, ``trace``) or down
-(``warning``, ``error``, ``critical``) rather than to change the out-of-the-box
-behaviour. ``--host`` and ``--reload`` matter more, and each gets its own
-section below.
+``--port`` and ``--log-level`` have the same defaults as Uvicorn itself. The
+other options matter more, and are described below.
 
 Host and port binding
 ~~~~~~~~~~~~~~~~~~~~~~
 
-``args.host`` defaults to ``"127.0.0.1"``: loopback only, reachable only from
-the same machine. That is the safe default, and it is the one this project
-ships. It is one flag away from changing, though: passing ``--host 0.0.0.0``
-binds every network interface on the machine, making the API reachable from
-anywhere that can route to it. ``main.py`` registers exactly two things on
-``app`` beyond its routers, ``CORSMiddleware`` (allowing two hardcoded
-``localhost`` origins) and a request-timing middleware; nothing checks a
-credential before a request reaches a router. Binding ``0.0.0.0`` on a host
-with no firewall in front of it means every one of those routes becomes
-reachable to anyone who can open a TCP connection, with nothing in this
-codebase to stop them. See `Sharp edges and limits`_.
+``--host`` defaults to ``127.0.0.1``: loopback only, reachable only from the same
+machine. The API has no authentication, so any other address needs a second
+option, ``--allow-remote``. Without it the command stops:
+
+.. code-block:: text
+
+   error: 0.0.0.0 can be reached from other machines, and this API has no
+   authentication. Add --allow-remote if that is intended, and set
+   TDW_ALLOWED_HOSTS to the names it may be reached by.
+
+Listening is only half of it. The application also refuses requests that are not
+addressed to a host name it knows; :doc:`fastapi` covers that side.
 
 Reload for development
 ~~~~~~~~~~~~~~~~~~~~~~~
@@ -165,8 +159,7 @@ in a deployed service: a request that lands mid-restart is dropped, the
 watcher adds ongoing CPU and memory overhead for no runtime benefit, and (see
 `Sharp edges and limits`_) reload mode cannot be combined with running more
 than one worker process. Nothing in ``main.py`` prevents ``--reload`` from
-being passed in a context that looks like production; the only thing
-standing between this flag and a bad deploy is an operator not passing it.
+being passed in a context that looks like production.
 
 FastAPI defines the application, Uvicorn serves it
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -181,14 +174,15 @@ project's own test suite draws the line cleanly. ``tests/test_api.py``:
 
    @pytest.fixture
    def client():
-       with TestClient(app) as c:
+       """Create a test client for the FastAPI app."""
+       with TestClient(app, base_url="http://localhost") as c:
            yield c
 
-The fixture imports ``app`` and hands it directly to Starlette's
-``TestClient``. It never imports ``uvicorn`` or opens a socket. That works
-precisely because ``app`` is nothing more than an ASGI-callable Python
-object once FastAPI has built it; ``TestClient`` drives it in-process,
-in the same thread, without any real network involved. Uvicorn only enters
+The fixture hands ``app`` directly to Starlette's ``TestClient``. It needs no
+``uvicorn`` and opens no socket. That works precisely because ``app`` is nothing
+more than an ASGI-callable Python object once FastAPI has built it;
+``TestClient`` drives it in-process, without any real network involved. Uvicorn
+only enters
 the picture when something needs to be reachable over an actual TCP
 connection, which is exactly what the code in `Starting the server`_ is for
 and exactly what the test suite deliberately avoids needing.
@@ -220,38 +214,28 @@ in Uvicorn: a reload-enabled process cannot also run more than one worker.
 Passing ``--reload`` to a deployed instance is a discipline problem, not
 something the code prevents.
 
-**One process here is one event loop on one core.** The argument parser in
-``main.py`` defines only ``--host``, ``--port``, ``--reload``, and
-``--log-level``; there is no ``--workers`` flag exposed, and ``uvicorn.run()``
-is called with no ``workers=`` argument either. Everything `The idea
+**One process here is one event loop on one core.** The start command has no
+``--workers`` option, and ``uvicorn.run()`` is called with no ``workers=``
+argument either. Everything `The idea
 underneath`_ says about overlapping I/O waits happens inside that one
 process; it adds no CPU parallelism. A deployment that needs more than one
 core needs an explicit multi-process setup, Uvicorn's own ``--workers``, or a
 process manager running several Uvicorn processes, that this dev-runner does
-not provide.
+not provide. The API's remembered analyses are kept in the memory of one process,
+so several would not share them.
 
-**The default host is safe; the flag to widen it has no safeguard.**
-``--host`` defaults to ``127.0.0.1``, so out of the box the server is not
-reachable from another machine. Passing ``--host 0.0.0.0`` changes that
-instantly, and nothing in ``api/`` authenticates a request once it arrives
-(see `Host and port binding`_). The default is the right one; there is
-simply no code-level guard stopping someone from widening it on a host that
-should not be exposed.
+**The address check belongs to the start command.** Running ``uvicorn
+test_data_workbench.api.main:app --host 0.0.0.0`` yourself bypasses it. The host
+name check is part of the application and stays in force.
 
-**Blocking, synchronous work inside an** ``async def`` **stalls the whole
-loop, and this project has real examples of it.**
-``SchemaAnalyzer.analyze_production_schema`` in
-``src/test_data_workbench/adaptation/schema_analyzer.py`` is ``async def``,
-but it opens a synchronous SQLAlchemy engine (``sa.create_engine``, not an
-async engine), and its helper coroutines, ``_get_sample_values``,
-``_estimate_row_count``, ``_detect_business_rules``, call
-``engine.connect()`` and execute queries with no ``await`` anywhere inside
-that work. Marking a function ``async def`` does not make a blocking call
-inside it non-blocking; per `The idea underneath`_, a coroutine that never
-actually suspends holds the event loop for its whole duration, which means
-every other connection this Uvicorn process is holding waits too, not just
-the one that triggered the slow call. Against the small in-memory demo
-backend this is invisible; against a real, slow database it would not be.
+**IPv6 loopback is accepted by the start command and refused by the
+application.** ``--host ::1`` starts, but a request addressed to ``[::1]`` gets
+``400 Invalid host header``. Use the default address.
+
+**Blocking work would stall the loop, so it does not run there.** The schema
+analyzer uses synchronous database drivers. The endpoints that call it are plain
+``def`` functions, which FastAPI runs in a thread pool, so a slow database
+occupies one thread and not the event loop. :doc:`fastapi` has the details.
 
 **The dev-runner passes an import string, not the app object.** Uvicorn
 imports ``test_data_workbench.api.main:app`` itself, which is what lets

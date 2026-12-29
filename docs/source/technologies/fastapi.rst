@@ -5,9 +5,9 @@ FastAPI
 Why FastAPI
 -----------
 
-The engine, ``SchemaAnalyzer``, ``RapidAdapter``, ``GeneratorFactory``, and
-``DefensiveGeneratorManager``, is reachable primarily through the ``tdw``
-command registered in ``pyproject.toml`` under ``[project.scripts]``. FastAPI
+The engine, ``SchemaAnalyzer``, ``GeneratorFactory`` and ``RapidAdapter``, is
+reachable primarily through the ``tdw`` command registered in
+``pyproject.toml`` under ``[project.scripts]``. FastAPI
 gives that same engine a second, optional way in: a teammate's script, a
 browser hitting ``/docs``, or a CI job can call ``POST /v4/schema/analyze`` or
 ``POST /v4/deployment/rapid`` over HTTP without shelling out to the CLI.
@@ -21,9 +21,9 @@ schema-writing step. Nothing about the API layer needed to be described twice.
 
 The CLI remains primary. There is no console-script entry for the API in
 ``pyproject.toml``; starting it is a deliberate, separate action (see
-`App construction and lifespan`_), and the HTTP surface it exposes is thinner
-than the CLI in places this page describes plainly in
-`Sharp edges and limits`_.
+`Limits of access`_). It is meant for the machine it runs on: it has no
+authentication, and it connects to databases and writes files for whoever can
+reach it.
 
 The idea underneath
 --------------------
@@ -48,7 +48,7 @@ means one thread making progress on many requests by interleaving them at
 the same instant. A coroutine that never actually yields, because it is doing
 synchronous, blocking work instead of awaiting real I/O, blocks that entire
 loop, not just its own request. This matters concretely for this codebase; see
-`Sharp edges and limits`_.
+`Plain functions for blocking work`_.
 
 FastAPI's other core idea is **dependency injection**: a path operation can
 declare a parameter as ``Depends(some_callable)``, and FastAPI resolves and
@@ -88,27 +88,23 @@ the current FastAPI-recommended replacement for the older
 
    @asynccontextmanager
    async def lifespan(app: FastAPI):
-       from test_data_workbench.core.feature_flags import FeatureFlags
-       from test_data_workbench.core.defensive_manager import DefensiveGeneratorManager
-
        app.state.feature_flags = FeatureFlags()
        app.state.defensive_manager = DefensiveGeneratorManager(app.state.feature_flags)
        yield
 
+
    app = FastAPI(
        title="Test Data Workbench API",
+       description="Analyzes a database schema and generates Python test data generators for it.",
        version=__version__,
-       docs_url="/docs",
-       redoc_url="/redoc",
        lifespan=lifespan,
    )
 
-``app.state`` is where the two process-lifetime objects live: one
-``FeatureFlags`` and one ``DefensiveGeneratorManager``, each constructed once
-at startup, not per request. Handlers read them defensively, through
-``getattr(app.state, "feature_flags", None)`` rather than a direct attribute
-access, so a handler still returns a sensible response even if it somehow runs
-before or after the lifespan context is active, for example under a test
+``app.state`` holds two objects that live as long as the process. Only
+``/health`` reads them, to report the enabled features and the manager's
+counters. No endpoint registers a generator with the manager, so those counters
+stay at zero. The handler reads both through ``getattr(app.state, ..., None)``,
+so it still answers if the lifespan has not run, for example under a test
 harness that does not enter ``app`` as a context manager.
 
 Router organisation and versioned prefixes
@@ -136,23 +132,10 @@ through a router.
 Request and response models
 -----------------------------
 
-Every request body and response shape in the API layer is a Pydantic
-``BaseModel`` defined in ``api/models.py``: ``DatabaseConnection``,
-``SchemaAnalysisRequest``/``Response``, ``GeneratorCreationRequest``/
-``Response``, ``DataGenerationRequest``/``Response``,
-``RapidDeploymentRequest``/``Response``, ``TeamTemplate``,
-``ContributionValidationRequest``/``Response``, and more. That boundary,
-Pydantic in, Pydantic out, dataclasses everywhere else in the codebase, is
-covered in depth in :doc:`pydantic`; this page only notes the mechanics that
-are FastAPI's rather than Pydantic's.
-
-``main.py`` pulls all of them in with ``from .models import *`` rather than
-naming them individually. ``api/models.py`` defines no ``__all__``, so that
-star import re-exports everything at module scope, including names ``models``
-itself imported: ``BaseModel``, ``ConfigDict``, ``Field``, ``Dict``, ``List``,
-``Any``, ``Optional``, ``datetime``, and ``EntityType``. None of those happen
-to collide with anything else ``main.py`` defines, so it works, but it means
-``main.py``'s namespace holds several names it never asked for directly.
+Every request body, and most responses, is a Pydantic ``BaseModel`` defined in
+``api/models.py``. That boundary, Pydantic at the edge and dataclasses
+everywhere else in the codebase, is covered in depth in :doc:`pydantic`; this
+page only notes the mechanics that are FastAPI's rather than Pydantic's.
 
 ``response_model=`` on a path operation is what ties a handler's return value
 to a schema FastAPI validates the outgoing response against and documents in
@@ -161,212 +144,167 @@ to a schema FastAPI validates the outgoing response against and documents in
 .. code-block:: python
 
    @router.post("/analyze", response_model=SchemaAnalysisResponse)
-   async def analyze_production_schema(request: SchemaAnalysisRequest):
+   def analyze_production_schema(request: SchemaAnalysisRequest):
        ...
 
-Cross-cutting middleware
---------------------------
+Plain functions for blocking work
+-----------------------------------
 
-Two middleware layers wrap every request. ``CORSMiddleware`` allows requests
-from two hardcoded local development origins:
+That handler is ``def``, not ``async def``, and the difference matters. The
+engine uses synchronous database drivers, so analyzing a schema blocks whatever
+thread it runs on. FastAPI awaits an ``async def`` handler on the event loop,
+where one slow database would stop the server from answering anyone. It runs a
+plain ``def`` handler in a thread from a pool, and the loop stays free.
 
-.. code-block:: python
-
-   app.add_middleware(
-       CORSMiddleware,
-       allow_origins=["http://localhost:3000", "http://localhost:8080"],  # Add your frontend URLs
-       allow_credentials=True,
-       allow_methods=["*"],
-       allow_headers=["*"],
-   )
-
-The inline comment, "Add your frontend URLs", is accurate: this list is not
-read from configuration anywhere, so pointing a real deployed frontend at this
-API means editing this literal and redeploying.
-
-A small custom middleware records per-request timing onto a response header
-and increments a module-level counter:
+All endpoints in the five routers are plain functions. Where the engine's
+own methods are ``async def``, the handler runs them to completion in its
+thread:
 
 .. code-block:: python
 
-   @app.middleware("http")
-   async def track_requests(request, call_next):
-       global request_count
-       request_count += 1
-       start_time = time.time()
-       response = await call_next(request)
-       response.headers["X-Process-Time"] = str(time.time() - start_time)
-       return response
+   schema = asyncio.run(SchemaAnalyzer().analyze_production_schema(
+       connection_string,
+       metadata_only=request.metadata_only,
+       schema=request.database_schema,
+       timeout=request.connection.timeout,
+   ))
 
-``request_count`` is what ``/health`` later reports as ``requests_served``.
-Because ASGI runs on one event loop per worker process and this increment has
-no ``await`` between the read and the write, it is safe from interleaving
-within a single worker; it is not safe from being wrong if the API is ever run
-behind more than one worker process, since each process keeps its own
-independent counter.
+``tests/test_hostile_input.py`` checks this with a server that accepts
+connections and never answers: while one request waits for it, ``/health`` still
+responds.
+
+Remembered analyses
+---------------------
+
+``POST /v4/schema/analyze`` stores the result in ``api/analyses.py`` and returns
+an ``analysis_id``. The generator endpoints work on a stored analysis:
+
+.. code-block:: json
+
+   {"analysis_id": "5f0c2a7e9b1d4c3f8a6e0d2b7c4f1a9e", "entities": {"orders": 20}, "seed": 42}
+
+They also accept a ``database_name``, and use the latest analysis if neither is
+given. Two databases can have the same name, on different servers for instance.
+A name that fits more than one stored analysis gets a ``409`` that asks for the
+id, so that nobody receives data for the wrong schema.
+
+The store keeps the 50 most recent analyses, one for each combination of
+connection string and database schema. Analyzing again always reads the database
+again. Deployments are remembered in the same way, the last 50, so that
+``GET /v4/deployment/rapid/{deployment_id}`` can report on them. A deployment
+runs within its request: when the response arrives, it is finished. Its files go
+to a new directory, ``generated/<deployment_id>/``, below the directory where the
+server was started.
+
+Because handlers run in several threads, both stores are guarded by a lock.
+
+Limits of access
+------------------
+
+The server is started with ``python -m test_data_workbench.api.main`` and listens
+on ``127.0.0.1:8000``. Three measures keep it to the machine it runs on:
+
+- **Host names.** ``TrustedHostMiddleware`` refuses requests that are not
+  addressed to ``127.0.0.1`` or ``localhost``. This stops a web page from
+  reaching the API through a domain name that has been pointed at your machine.
+- **CORS.** Browsers let pages from two local development origins read the
+  responses, ``http://localhost:3000`` and ``http://localhost:8080``. The list is
+  in ``main.py``, not in configuration.
+- **Address.** The start command refuses to listen on an address that other
+  machines can reach, unless ``--allow-remote`` is given.
+
+To serve other machines on purpose, use both the option and the names the server
+may be reached by:
+
+.. code-block:: bash
+
+   TDW_ALLOWED_HOSTS=testdata.internal python -m test_data_workbench.api.main --host 0.0.0.0 --allow-remote
+
+There is still no authentication after that. Everyone who can reach the server
+can use it to connect to databases and write files, so put something in front of
+it that checks who is asking.
+
+A small custom middleware reports how long each request took in an
+``X-Process-Time`` header and counts requests for ``/health``.
 
 Error handling: what a caller actually sees on failure
 ----------------------------------------------------------
 
-Two custom exception handlers replace FastAPI's default error bodies with
-structured ones:
+``main.py`` replaces three of FastAPI's default error responses.
 
-.. code-block:: python
+- **404.** If an endpoint gave a reason, such as "No analysis found for 'shop'",
+  it is passed on. For a path that does not exist, the response lists the
+  endpoints that do.
+- **422, invalid request.** The standard response repeats the submitted values,
+  and one of those may be a connection string with a password in it. The handler
+  leaves them out and returns only the error type, the location and the message.
+- **500.** An unexpected exception gives a fixed message, with no details. The
+  details are in the server log.
 
-   @app.exception_handler(404)
-   async def not_found_handler(request, exc):
-       return JSONResponse(status_code=404, content={
-           "error": "Endpoint not found",
-           "available_endpoints": [...],
-           "suggestion": "Check the API documentation at /docs for available endpoints",
-       })
-
-   @app.exception_handler(500)
-   async def internal_error_handler(request, exc):
-       ...
-       return JSONResponse(status_code=500, content={
-           "error": "Internal server error",
-           "incident_id": f"inc_{int(time.time())}",
-           ...
-       })
-
-The 404 handler does fire for a genuinely unmatched route (``tests/test_api.py``
-asserts this directly against ``GET /nonexistent/path``), because Starlette's
-routing raises an ``HTTPException(status_code=404)`` internally when nothing
-matches, and a handler registered for an integer status code intercepts
-``HTTPException`` instances carrying that code. See
-`Sharp edges and limits`_ for why the 500 handler does not behave the same
-way for a genuine unhandled exception.
-
-The schema-analysis and rapid-deployment endpoints do not lean on either
-handler at all. Both wrap their real work in a broad
-``except Exception as e`` and return a normal ``200`` with ``success=False``,
-folding the error into the payload instead of raising:
-
-.. code-block:: python
-
-   except Exception as e:
-       logger.error(f"Schema analysis failed: {str(e)}")
-       return SchemaAnalysisResponse(
-           success=False,
-           database_name="unknown",
-           tables_found=0,
-           ...
-           analysis_metadata={"error": str(e), "fallback_mode": True, ...},
-       )
-
-This is the "Degrade, never fail" principle from :doc:`../concepts/design-principles`
-applied at the HTTP boundary: a caller gets a ``200`` with a machine-readable
-failure description it can branch on, rather than parsing exception text out
-of a ``500`` body. It also means a client cannot trust the HTTP status code
-alone to detect failure on these two routes; it has to inspect ``success`` in
-the body.
-
-Forgetting old deployments
---------------------------
-
-The deployment endpoint remembers each run for an hour, so that its status can
-be fetched. It schedules the removal with a timer on the event loop:
-
-.. code-block:: python
-
-   asyncio.get_running_loop().call_later(3600, active_deployments.pop, deployment_id, None)
-
-FastAPI's ``BackgroundTasks`` would be the wrong tool. Those tasks run after the
-response but inside the same request, so one that waits an hour keeps the
-request open for an hour. Schema analyses need no timer: ``api/analyses.py``
-keeps the 50 most recently used. Both stores are local to the process, so a
-restart forgets everything in them.
+The schema-analysis and rapid-deployment endpoints treat a database that cannot
+be read as an answer, not as a server error. They return ``200`` with
+``success: false`` and the reason, in ``analysis_metadata.error`` and ``errors``
+respectively. A client cannot rely on the HTTP status code alone for these two;
+it has to look at ``success``. The same goes for ``POST /v4/generators/generate``,
+where ``success`` is false if a table's generator failed or, unless ``validate``
+is turned off, if the rows break a constraint.
 
 Testing the endpoints
 ------------------------
 
-``tests/test_api.py`` exercises every router through Starlette's
-``TestClient``, using it as a context manager:
+The API tests use Starlette's ``TestClient`` as a context manager:
 
 .. code-block:: python
 
    @pytest.fixture
    def client():
-       with TestClient(app) as c:
+       """Create a test client for the FastAPI app."""
+       with TestClient(app, base_url="http://localhost") as c:
            yield c
 
 The ``with`` block is not decorative. Entering ``TestClient`` as a context
-manager is what triggers the app's ``lifespan`` startup, so
-``app.state.feature_flags`` and ``app.state.defensive_manager`` exist before
-any test request is sent, and shutdown runs when the fixture tears down. A
-bare ``TestClient(app)`` without the ``with`` would skip both.
+manager is what triggers the app's ``lifespan`` startup. ``base_url`` is needed
+as well: the client otherwise addresses its requests to ``testserver``, which the
+host check refuses.
 
-The suite covers the root and health endpoints, every router's happy path, the
-404 fallback response, and the ``X-Process-Time`` header the timing middleware
-adds. ``pyproject.toml``'s ``dev`` extra pins ``httpx2`` for this, with an
-inline comment noting it is "required by starlette.testclient (FastAPI
-TestClient) on current starlette". The broader philosophy behind the test
-suite, including that API endpoints are one of the areas it covers on every
-push, is described in :doc:`../reference/testing`.
+``tests/test_api.py`` covers the basics of each router, ``test_api_generation.py``
+the generated code and rows, and ``test_hostile_input.py`` the access limits,
+passwords, and malformed input. ``pyproject.toml``'s ``dev`` extra pins
+``httpx2`` for the test client. The broader philosophy behind the test suite is
+described in :doc:`../reference/testing`.
 
 Sharp edges and limits
 -----------------------
 
+**No authentication on any route.** See `Limits of access`_.
+
 **The generator endpoints depend on an earlier request.** ``POST
 /v4/generators/create`` and ``POST /v4/generators/generate`` work on a schema
 that ``POST /v4/schema/analyze`` has already stored, and answer ``404`` if there
-is none. ``generate`` returns rows in the response body, so it is limited to
-10,000 rows per request; larger volumes belong in the generators that ``tdw
-deploy`` writes.
+is none.
+
+**Rows are returned in the response body**, so ``generate`` is limited to 10,000
+rows and 200,000 values per request, including the parent tables it adds. Larger
+volumes belong in the generators that ``tdw deploy`` writes.
+
+**Generated code runs in the server process.** ``generate`` and the constraint
+check of a deployment execute the code that was just written from the schema.
+Database names can only enter that code as escaped strings; see
+:doc:`jinja2`. Code submitted for validation is a different matter: it is parsed
+and never run.
 
 **Validation is a structural check, not a security review.** ``POST
-/v4/validation/validate-contribution`` parses submitted code and never runs it.
-It looks for the expected class and methods and a short list of blocked
-imports, which a determined author could work around.
+/v4/validation/validate-contribution`` looks for the expected class and methods
+and a short list of blocked imports and calls, which a determined author could
+work around.
 
-**Async endpoints wrapping blocking, synchronous database calls.**
-``SchemaAnalyzer.analyze_production_schema`` in
-``src/test_data_workbench/adaptation/schema_analyzer.py`` is ``async def``,
-but it opens a plain synchronous SQLAlchemy engine (``sa.create_engine``, not
-an async engine) and its helper coroutines, ``_get_sample_values``,
-``_estimate_row_count``, ``_detect_business_rules``, call
-``engine.connect()`` and ``conn.execute()`` (or ``pd.read_sql``) with no
-``await`` inside them and no offload via ``asyncio.to_thread`` or
-``run_in_executor``. Against an in-memory demo backend this is invisible; a
-handler is only as async as the work it awaits, and coroutines that never
-actually suspend are, in practice, synchronous functions wearing ``async``
-syntax. Against a real database, every one of those calls blocks the single
-ASGI event loop for its full round-trip time, not just the request making it.
-The ``asyncio.gather(*tasks)`` over per-table analysis in the same function
-does not produce real concurrency here either, since none of the gathered
-coroutines actually yield control before returning; they run one after
-another, serially, each still holding the loop.
+**The timeout covers connecting, and only for PostgreSQL.** A query that hangs
+after the connection is made keeps its thread. The pool is limited, so enough
+of those would still stop the server from answering.
 
-**No authentication on any route.** Nothing in ``api/`` checks an API key,
-token, or credential; every route mounted on the app is reachable by anyone
-who can open a TCP connection to it. Combined with ``allow_credentials=True``
-on a CORS policy that currently only allows two localhost origins, this is
-workable for local, single-team use and not something to expose past that
-without adding an auth layer first.
-
-**``@app.exception_handler(500)`` does not catch a real unhandled
-exception.** Registering a handler against the integer status code ``500``
-only intercepts an explicitly raised ``HTTPException(status_code=500, ...)``;
-Starlette routes genuinely unhandled exceptions through a separate
-``ServerErrorMiddleware`` instead, which the status-code handler never sees.
-Grepping this codebase for ``raise HTTPException`` turns up exactly two call
-sites, both ``status_code=404`` (in ``schema.py`` and ``deployment.py``);
-nothing anywhere raises a ``500``. The structured ``incident_id`` error body
-``internal_error_handler`` promises is therefore unreachable for the case it
-was written for, a genuine bug in a handler.
-
-**All server-side state is process-local memory.** The analysis store in
-``api/analyses.py``, ``active_deployments``, and ``request_count``/``startup_time`` are plain
-module-level dictionaries and variables. None of it persists across a
-restart, and none of it is shared if the API is ever run with more than one
-uvicorn worker; each worker would report a different health check and cache
-different analyses.
-
-**The dev-runner is for development.** ``python -m
-test_data_workbench.api.main`` starts one Uvicorn process on
-``127.0.0.1:8000``. For anything else, run
-``uvicorn test_data_workbench.api.main:app`` with the options you need.
+**All server-side state is process-local memory.** The remembered analyses and
+deployments and the request count do not survive a restart, and are not shared
+if the API is run with more than one worker.
 
 Learn more resources
 ----------------------
@@ -387,9 +325,8 @@ Official documentation
 - `Testing <https://fastapi.tiangolo.com/tutorial/testing/>`_: ``TestClient``
   usage, background for `Testing the endpoints`_.
 - `Concurrency and async / await <https://fastapi.tiangolo.com/async/>`_:
-  FastAPI's own explanation of when ``async def`` helps and when a blocking
-  call inside one negates it, directly relevant to the blocking-call sharp
-  edge above.
+  FastAPI's own explanation of when to use ``async def`` and when plain
+  ``def``, background for `Plain functions for blocking work`_.
 - `The ASGI specification
   <https://asgi.readthedocs.io/en/latest/specs/main.html>`_: the protocol
   FastAPI and Uvicorn speak to each other, referenced in `The idea underneath`_.
@@ -401,13 +338,9 @@ Tutorials and blogs
 
 - `What actually blocks your FastAPI event loop
   <https://a-smol-cat.fr/posts/asyncio_and_fastapi>`_: a focused, practical
-  walkthrough of exactly the failure mode described above, a synchronous call
-  sitting inside an ``async def`` that is invisible at low request rates and
+  walkthrough of the failure mode that plain functions avoid here, a synchronous
+  call sitting inside an ``async def`` that is invisible at low request rates and
   serializes everything at higher ones.
-- `Cannot add a custom handler for HTTPExceptions with status_code=500
-  <https://github.com/encode/starlette/discussions/2499>`_: a Starlette
-  maintainer discussion confirming, from the framework side, why
-  ``@app.exception_handler(500)`` does not see genuinely unhandled exceptions.
 
 Videos
 ~~~~~~~~

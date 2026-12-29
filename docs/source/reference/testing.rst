@@ -8,48 +8,70 @@ page describes what it covers and the philosophy behind how it is structured.
 Scope
 =====
 
-The suite runs on every push across Python 3.10, 3.11, and 3.12, on both Linux
-and Windows, plus a coverage job. It covers the analyzer, the generator factory,
-the defensive manager and fallback ladder, the validators, the configuration
-and template layers, the API endpoints, and the CLI.
+The suite has 471 tests in 20 modules. It runs on every push across Python 3.10,
+3.11, and 3.12, on both Linux and Windows, plus a coverage job and a job that
+runs the PostgreSQL tests against a real server. It covers the analyzer, the
+generator factory and the values it chooses, the constraint check, the
+validators, the configuration and template layers, the defensive manager, the
+API endpoints, and the CLI.
+
+Rows that a database accepts
+============================
+
+The central promise is that generated rows go into the database they were made
+for, so that is what ``tests/test_insertable.py`` tests. Each case creates real
+tables, runs ``tdw deploy``, runs the generated ``generate.py`` as a user would,
+and loads the resulting SQL into the same database with all constraints on.
+
+The cases are schema shapes that have caused trouble: junction tables with a
+composite key, tables that refer to themselves, one-to-one relations, keys to a
+unique column, very short text columns, names with spaces, quotes and non-Latin
+characters, and some thirty PostgreSQL types. They run on SQLite everywhere, and
+on PostgreSQL where a server is configured.
 
 Execution-level testing of generated code
 =========================================
 
-The most important quality decision in the project: the generated code is tested
-by *running* it, not merely by compiling it.
+The same idea applies to smaller tests: the generated code is tested by
+*running* it, not merely by compiling it.
 
 This distinction is not academic. An earlier version of the suite checked that
 generated generators parsed and compiled, and they did, while several of them
-raised ``NameError`` the moment they were actually executed, because a code path
-referenced a name only one template defined. Compilation is not execution;
-syntactically valid code can still be wrong. The suite now generates code for
-every template type, executes it, and asserts on the records it produces:
-correct count, correct shape, populated non-nullable columns, and identical
-output under a fixed seed.
+raised ``NameError`` the moment they were actually executed. Compilation is not
+execution; syntactically valid code can still be wrong. The suite executes the
+code and asserts on the records it produces: correct count, correct shape,
+populated non-nullable columns, and identical output under a fixed seed.
+
+Untrusted names
+===============
+
+Generated code is built from table and column names, which can contain anything.
+``tests/test_hostile_input.py`` deploys a database whose names try to run code,
+change SQL and write files outside the output directory, and checks that none of
+it happens. The same module covers passwords in error messages, the limits of
+the API, and that ``tdw validate`` runs nothing unless asked.
 
 Regressions are encoded, not just fixed
 =======================================
 
-Several tests exist because of specific bugs found the hard way. Each is kept as
-a named regression test so the same mistake cannot return quietly:
+Several tests exist because of specific bugs found the hard way. Each is kept so
+the same mistake cannot return quietly:
 
-- **Cycle detection** in dependency sorting: a cyclic foreign-key graph must
-  resolve to a defined order, not loop forever.
-- **Fallback observability**: a defect once caused a whole generation level to
-  be silently skipped while fallbacks masked it; the suite now asserts the
-  expected level actually runs.
-- **Cross-process determinism**: set-iteration order and embedded timestamps
-  are both tested, because both silently break byte-level reproducibility.
-- **Windows tempfile semantics**: a ``NamedTemporaryFile`` must be closed before
-  it can be unlinked on Windows; tests follow the safe convention.
+- **Cycles** in dependency sorting: a cyclic foreign-key graph must end in a
+  defined order, not loop forever, and a long chain must not exhaust the stack.
+- **Problems are reported**: a table whose generator cannot produce rows, or
+  that could not be read, must be named in the output.
+- **Unreachable databases**: a failed connection is an error that writes
+  nothing, not a reason to generate made-up data.
+- **Output that differs between systems**: one test compares seeded values with
+  fixed expectations, and another moves the clock by more than a year.
 
 Determinism as a tested property
 ================================
 
-Reproducibility is verified, not assumed. Tests confirm that a seeded deploy
-produces byte-identical output across runs and that a seeded generator instance
-produces identical records. See :doc:`../concepts/design-principles`.
+Reproducibility is verified, not assumed. Tests confirm that two deploys write
+byte-identical files and that a seeded generator produces identical records. See
+:doc:`../concepts/design-principles`.
 
 Running the suite
 =================
@@ -58,3 +80,7 @@ Running the suite
 
    pip install -e ".[dev]"
    pytest
+
+The PostgreSQL tests are skipped unless ``TDW_TEST_POSTGRES_URL`` is set. To run
+them, install the extra, start the server from ``docker-compose.yml``, and set
+the variable as described at the top of ``tests/test_postgres_integration.py``.

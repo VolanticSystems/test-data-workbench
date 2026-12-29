@@ -11,13 +11,21 @@ What the analyzer reads
 
 Analysis has two layers:
 
-**Structure** comes entirely from schema reflection: table names, columns,
-types, primary keys, and foreign keys, read through SQLAlchemy's inspector.
-This layer never reads a single row of your data.
+**Structure** comes entirely from the database catalog: tables, columns, types,
+keys and constraints, read through SQLAlchemy's inspector. This layer never
+reads a single row of your data.
 
-**Value patterns** (a column's value ranges, whether a text column holds
-email-shaped values) require looking at data. By default the analyzer samples a
-bounded number of rows per table to inform this layer.
+**Row data** is read in two places, both by default:
+
+- One row count per table. For a table with more than 10,000 rows, PostgreSQL's
+  own estimate is used if it has one, since counting reads the whole table.
+- Up to 100 rows from each of the first five tables, to recognize patterns such
+  as email addresses, phone numbers and numbers between 0 and 100.
+
+Both are for the report on your screen, or the file you save with
+``tdw analyze --output``. The patterns are described by column name; no sampled
+value appears in them. Nothing derived from row contents is written to the
+generated files.
 
 Metadata-only mode
 ==================
@@ -25,7 +33,8 @@ Metadata-only mode
 Pass ``--metadata-only`` to ``tdw analyze`` or ``tdw deploy`` and the second
 layer is switched off completely. In this mode the analyzer issues **zero SQL
 statements that read table data**: no ``SELECT``, no ``COUNT``, no sampling. It
-works from reflected structure alone.
+works from reflected structure alone. The API has the same option,
+``metadata_only``.
 
 .. code-block:: bash
 
@@ -34,8 +43,15 @@ works from reflected structure alone.
 This is the mode to use when you are not permitted to read the data itself, only
 its shape. The guarantee is verified by a test that captures every SQL statement
 executed during a metadata-only analysis and asserts that none of them read a
-user table. The trade-off is that value-pattern detection is unavailable, so
-classification leans entirely on names and types.
+user table. What you lose is on screen only: row counts show as unknown and no
+patterns are reported. The generated files are the same either way.
+
+Passwords
+=========
+
+A connection string usually contains a password. The CLI removes it from error
+messages, and the API never returns or logs a submitted connection string. A
+password typed on a command line may still end up in your shell's history.
 
 PII flagging
 ============

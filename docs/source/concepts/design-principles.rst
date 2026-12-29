@@ -20,12 +20,15 @@ modules, one per table:
 .. code-block:: text
 
    generated/
+   ├── generate.py          # runs all generators for a scenario
    ├── generators/
    │   ├── users.py
    │   ├── products.py
-   │   └── orders.py
+   │   ├── orders.py
+   │   └── templates/       # starting points for your own
    ├── scenarios/
    ├── config.yaml
+   ├── README.md
    └── CONTRIBUTING.md
 
 This is a deliberate trade. It costs a layer of indirection: you run generated
@@ -50,23 +53,19 @@ Degrade, never fail
 ===================
 
 A schema-adaptive tool meets schemas it does not fully understand. The design
-question is what happens then. Test Data Workbench never answers that question
-with a stack trace.
+question is what happens then. Test Data Workbench settles it per column, in
+the order described in :doc:`fallback-ladder`:
 
-Every column and every table flows through a four-level fallback ladder,
-described in detail in :doc:`fallback-ladder`:
+#. **Meaning**, where the column's name gives one away: an email address for
+   ``email``, a price for ``price``, always within the declared type.
+#. **Type**, where it does not: plain text of the right length, an integer, a
+   date.
+#. **A placeholder**, where the tool does not know the type either. Deploy names
+   those columns.
 
-#. **Specialized** generation for recognized entity types, with domain logic
-   (unique emails for users, plausible ranges for prices).
-#. **Generic** generation from column-name and type patterns when the entity
-   type is unrecognized.
-#. **Simple** generation from the column's declared type alone.
-#. **Minimal** generation that always produces *something* type-valid.
-
-Each level is strictly less clever and strictly more reliable than the one
-above it. An unfamiliar table does not break the run; it lands a rung lower on
-the ladder and still produces usable data. Failures are isolated per generator,
-so one problematic table cannot cascade into the rest of the output.
+An unfamiliar table does not break the run; it gets plainer values. Problems are
+isolated per table and reported: a generator that cannot produce rows is named,
+with the reason, and the others are still written.
 
 The ladder is for schemas the tool can read but does not fully understand. A
 database it cannot read at all, or one with no tables, is an error: ``tdw``
@@ -84,35 +83,45 @@ Reproducibility is not automatic in a system built on ``Faker`` and ``random``.
 It has to be engineered, and small leaks defeat it. Test Data Workbench treats
 byte-level reproducibility as a testable property, not an aspiration.
 
-Pass ``--seed`` and two runs against the same schema produce identical output,
-verified by comparing the full generated tree:
+There are two outputs to reproduce. The generated *code* depends only on the
+schema and the version of the tool, so two deploys of the same database write
+identical files:
 
 .. code-block:: bash
 
-   tdw deploy "sqlite:///shop.db" -o out_a --seed 42
-   tdw deploy "sqlite:///shop.db" -o out_b --seed 42
+   tdw deploy "sqlite:///shop.db" -o out_a
+   tdw deploy "sqlite:///shop.db" -o out_b
    diff -r out_a out_b        # no differences
 
-Achieving that required closing two classes of leak that are easy to miss:
+The generated *data* depends on the seed you give ``generate.py`` or a generator
+class. The same seed gives the same rows, on any day and on Windows or Linux, as
+long as the version of Faker stays the same:
 
-- **Wall-clock values.** Any ``datetime.now()`` embedded in generated artifacts
-  makes two runs differ. Timestamp embedding was removed from generated code so
-  that a seeded date is derived deterministically instead.
+.. code-block:: bash
+
+   python out_a/generate.py --seed 42
+   python out_b/generate.py --seed 42
+   diff -r out_a/data out_b/data        # no differences
+
+Achieving that meant closing leaks that are easy to miss:
+
+- **Wall-clock values.** Anything derived from today's date makes two runs
+  differ. Generated dates fall in fixed years instead, 2020 to 2024 by default.
 - **Hash-seeded iteration order.** Python randomizes the iteration order of
   sets of strings between processes. Emitting anything derived from
   ``set(...)`` iteration silently breaks cross-process reproducibility; the
   code sorts before emitting.
+- **Shared random state.** Each generator has its own ``random.Random`` and its
+  own seeded Faker, so what one generator does cannot change another's values.
 
-The generated generators carry the property through: instantiate one with
-``seed=42`` and it produces the same records every time. This is what makes the
-output safe to use as CI fixtures, where a nondeterministic dataset is worse
-than none.
+This is what makes the output safe to use as CI fixtures, where a
+nondeterministic dataset is worse than none.
 
 What these principles rule out
 ==============================
 
 Stating the principles also settles what the tool does *not* try to be, covered
-in :doc:`privacy` and the scope section of the README:
+in :doc:`privacy` and :doc:`../introduction/scope`:
 
 - It is not a statistical or ML synthesizer. It does not learn distributions
   from your data; it produces plausible values from schema structure.

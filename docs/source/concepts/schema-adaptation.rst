@@ -11,10 +11,13 @@ Reflection first
 ================
 
 Adaptation starts from facts, not guesses. Through SQLAlchemy's inspector the
-analyzer reads the concrete structure of the database: tables, columns and their
-types, primary keys, and foreign-key constraints. None of this is inferred; it
-is read directly from the schema. Everything the tool decides is built on top of
-this factual layer.
+analyzer reads the concrete structure of the database: tables, columns, types
+with their length, precision and allowed values, primary keys, unique
+constraints and foreign keys. None of this is inferred; it is read directly from
+the schema. Everything the tool decides is built on top of this factual layer.
+
+One database schema is read at a time: the default one, or the one named with
+``--schema``.
 
 Entity classification
 =====================
@@ -24,10 +27,14 @@ customer, product, order, review, category, and a handful of others, with
 ``unknown`` as the explicit fallback). Classification scores the table's name
 against sets of patterns associated with each type and takes the best match.
 
+The entity type has a small job. It sets how many rows a table gets in each
+scenario, and it appears in the reports. It does not decide what goes into a
+column; that follows from the column itself, as described in
+:doc:`fallback-ladder`.
+
 This is a heuristic, and heuristics have edges. The design accepts that
-classification will sometimes be wrong and makes wrongness cheap through the
-:doc:`fallback-ladder` and through generated code you can edit. It does not
-pretend the classifier is authoritative.
+classification will sometimes be wrong and keeps the consequence small: a wrong
+row count, which is one number in a YAML file.
 
 A worked limitation
 -------------------
@@ -39,22 +46,32 @@ table named ``categories`` is not matched by the pattern ``category``, because
 substring of it. The result is that a plainly-named table can land in the
 ``unknown`` bucket.
 
-This is documented rather than papered over for a reason. It is exactly the kind
-of case where the ladder earns its place: an ``unknown`` table still generates,
-one rung lower, from its column names and types. The classifier being imperfect
-is survivable by design.
+This is documented rather than papered over for a reason. An ``unknown`` table
+still gets the same quality of values as any other, and the default row count
+for its scenario. The classifier being imperfect is survivable by design.
 
-Relationship and rule detection
-===============================
+Relationships
+=============
 
-Two further inferences ride on the structural layer:
+Foreign keys are facts from the schema, not guesses from column names. They
+decide the order of generation, so that referenced rows exist before the rows
+that refer to them, and they decide the values: a foreign key is filled from an
+actual row of the parent table.
 
-- **Relationships.** Foreign keys are turned into explicit relationships, which
-  the Generator Factory uses to order table generation so that referenced rows
-  exist before the rows that reference them.
-- **Business rules.** Recurring structural shapes become candidate rules: a
-  non-null unique ``email``, a numeric column that is always positive. These are
-  reported with a confidence and inform generation where they apply.
+- **Composite keys** take all their columns from the same parent row.
+- **Self-references**, such as a category with a parent category, point at an
+  earlier row of the same table. If the column allows it, some rows have none.
+- **One-to-one relations**, where the foreign key is itself unique, use each
+  parent row once. The scenarios give such a table no more rows than its parent.
+
+Patterns in sampled rows
+========================
+
+Unless ``--metadata-only`` is given, the analyzer also looks at a small sample
+of rows and reports what it recognizes as *business rules*: a column that holds
+email addresses or phone numbers, or whose sampled values lie between 0 and 100.
+Each comes with a fixed confidence. They are there for you to read. They do not
+influence the generated code.
 
 Known fidelity gaps
 ===================
@@ -67,12 +84,17 @@ A few limits are worth stating so they are not mistaken for bugs:
   signal is generated from its declared type, so a ``TEXT`` column holding, say,
   encoded JSON becomes text. Correcting it is a one-line edit in the generated
   code.
-- **Arbitrary unique and composite constraints.** Uniqueness is enforced for
-  well-known columns such as ``email``, and primary keys are generated as
-  contiguous sequential integers across every template. General unique
-  constraints and composite keys are not yet enforced during generation.
+- **CHECK constraints** are not taken into account. Deploy names the tables that
+  have them, and the generated expression is the place to make them hold.
+- **Unusual types.** A type the tool does not know gets a placeholder, and
+  deploy names the column.
+- **Small unique ranges.** A unique column runs out when its type has fewer
+  values than you ask for rows. The generator then stops with an error that
+  names the table and columns.
+- **Cycles.** Tables that refer to each other cannot all come after their
+  parents. A cycle through required columns cannot be filled. In a cycle with a
+  nullable column the order may also come out wrong, and the constraint check
+  then reports references to missing rows.
 
-These are on the roadmap under constraint fidelity, and they are the kind of gap
-the "generated code is the product" principle is designed to make trivial to
-close in the meantime. The post-generation constraint check (see
-:doc:`architecture`) reports any that a given dataset violates.
+The post-generation constraint check (see :doc:`architecture`) reports the
+violations it can see. ``CHECK`` constraints are not among them.

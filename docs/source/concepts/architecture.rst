@@ -23,7 +23,7 @@ The pipeline
            RD[Rapid Deployment]
        end
        subgraph Safety
-           DM[Defensive Manager]
+           CC[Constraint Check]
            TG[Template Generator]
            V[Validators]
        end
@@ -33,9 +33,10 @@ The pipeline
        SA --> GF
        GF --> CB
        RD --> SA
-       DM --> GF
-       TG --> CB
-       V --> DM
+       CC --> GF
+       RD --> CC
+       RD --> TG
+       CLI --> V
 
 Stages
 ======
@@ -44,71 +45,83 @@ Schema Analyzer
 ---------------
 
 The entry point. Given a SQLAlchemy connection string, it reflects the database
-structure through SQLAlchemy's ``Inspector``: table names, columns, types,
-primary keys, and foreign keys. It then does two inference passes on top of the
-raw structure:
+structure through SQLAlchemy's ``Inspector``: tables, columns with their types,
+lengths, precision and allowed values, primary keys, unique constraints and
+foreign keys. Composite keys are kept whole. On top of that structure it adds:
 
 - **Entity classification.** Each table is scored against name patterns to
   assign an entity type (user, product, order, and so on). The scoring is
   heuristic and deliberately transparent; its limits are documented in
   :doc:`schema-adaptation`.
-- **Relationship and rule detection.** Foreign keys become explicit
-  relationships; recurring shapes (a non-null unique ``email``, a positive
-  ``price``) become candidate business rules.
+- **Personal data flags**, from column names alone.
+- **Patterns in sampled rows**, such as a column that holds email addresses.
+  These are shown on screen and do not influence the generated code.
 
-Structural analysis never requires reading row data. Value-pattern detection
-can sample a bounded number of rows, and can be switched off entirely; see
-:doc:`privacy`.
+Structural analysis never reads row data. Counting and sampling rows do, and
+can be switched off entirely; see :doc:`privacy`.
+
+A table that cannot be read is left out and named in the output. A database
+that cannot be read, or that has no tables, is an error.
 
 Generator Factory
 -----------------
 
-Turns the analysis into code. For each table it selects a generation strategy
-(the fallback ladder in :doc:`fallback-ladder`) and emits a generator class.
-Tables are processed in dependency order via a topological sort of the foreign-
-key graph, so a table's parents are generated before it. The sort includes
-cycle detection: a cyclic foreign-key graph degrades to a defined order instead
-of looping forever.
+Turns the analysis into code. Every table goes through the same template and
+gets one module with one generator class. Which parts of the template appear
+depends on the table: bookkeeping for unique columns, references to parent
+rows, references to earlier rows of the same table.
 
-Defensive Manager
------------------
+Two modules do the deciding. ``core/values.py`` chooses the Python expression
+for each column, as described in :doc:`fallback-ladder`. ``core/identifiers.py``
+turns table names into safe file, module and class names. Database names are
+untrusted input: they reach the generated code only as escaped strings, or as
+names made by that module.
 
-Owns the fallback ladder at runtime and isolates failures. If a specialized
-generator raises, the manager drops to the next ladder level for that entity
-rather than aborting the run. Errors are tracked, not swallowed silently.
+Tables are ordered by a topological sort of the foreign-key graph, so that a
+table's parents come before it. A cycle has no such order. The sort breaks it
+and ends instead of looping forever.
+
+Constraint Check
+----------------
+
+Runs every generator once, in memory, for 20 rows per table, and checks the rows
+against the schema: primary keys and unique constraints (composite ones too),
+required columns, foreign keys, basic types, text lengths, numeric precision and
+allowed values. It prints a summary line, such as ``Constraint check: 57 checks
+passed``, and below it what is wrong, by table and column.
+
+``CHECK`` constraints, triggers and anything else that only the database can
+judge are not checked. Deploy names the tables that have ``CHECK`` constraints.
+
+The check reports; it does not block. A deploy with violations still writes its
+files and exits with code 0.
 
 Template Generator and Config Builder
 -------------------------------------
 
-The Template Generator produces the human-facing scaffolding that ships
-alongside the generators (contribution templates at graded complexity levels).
-The Config Builder emits the YAML configuration and volume-scenario presets
-(small store, growing business, enterprise, testing) that let a generated set
-be re-run at different scales.
+The Template Generator writes what goes with the generators: ``generate.py``,
+which runs them all for a scenario, the ``README.md`` and ``CONTRIBUTING.md``,
+and three starting points for writing a generator by hand, in
+``generators/templates/``.
+
+The Config Builder writes ``config.yaml``, a summary of the analyzed structure,
+and the scenarios: row counts per table at four sizes (testing, small store,
+growing business, enterprise).
 
 Validators
 ----------
 
-Gate generated and contributed code before it is trusted. Checks are
-AST-level, not string matching: syntactic validity, absence of unsafe imports,
-and presence of the required generator interface. This is what lets the ``tdw
-validate`` command give a meaningful verdict on a hand-edited generator.
+Used by ``tdw validate`` and by the API to check a hand-edited generator or
+scenario. Generator code is parsed, not run: valid syntax, the required class
+and methods, and none of a short list of blocked imports and calls. This finds
+mistakes. It is not a security review of code from someone you do not trust.
 
 Rapid Deployment
 ----------------
 
-The orchestrator behind ``tdw deploy``. It runs analyze, factory, config, and
-templating end to end and writes the output tree, reporting timing per phase.
-
-Constraint check
-----------------
-
-After generation, a lightweight check runs the generated code over a small
-sample and verifies that the result satisfies the constraints it can discover:
-primary-key uniqueness, populated not-null columns, and foreign-key values that
-reference generated parent rows. The outcome is reported as a one-line summary
-(for example, ``Constraint check: 25 checks passed``). It is a best-effort
-verification of the output, not a gate that can block a deploy.
+The orchestrator behind ``tdw deploy``. It runs the stages above in order,
+records the time each phase takes, and writes the output directory. It writes
+all files or, if any of them already exists and ``--force`` was not given, none.
 
 Interfaces
 ==========
@@ -117,7 +130,8 @@ The same engine is reachable two ways:
 
 - **CLI** (``tdw``): the primary interface, documented in :doc:`../reference/cli`.
 - **FastAPI REST API**: the same operations over HTTP with automatic OpenAPI
-  documentation, for integration into other services.
+  documentation. It has no authentication and is meant for the machine it runs
+  on; see :doc:`../technologies/fastapi`.
 
 Package layout
 ==============
@@ -125,9 +139,13 @@ Package layout
 .. code-block:: text
 
    src/test_data_workbench/
-   ├── core/           # models, defensive manager, validators,
-   │                   # template generator, feature flags, demo coordinator
-   ├── adaptation/     # schema analyzer, generator factory,
+   ├── core/           # models, values, naming and identifiers, templates,
+   │                   # validators, feature flags, defensive manager
+   ├── adaptation/     # schema analyzer, generator factory, constraint check,
    │                   # config builder, rapid deployment
    ├── api/            # FastAPI app and endpoints
    └── cli/            # tdw entry point, one module per subcommand
+
+``core/defensive_manager.py`` is a library class for running generator classes
+of your own with fallbacks. The pipeline does not use it. Only the API creates
+one, to fill in its health endpoint.

@@ -40,8 +40,8 @@ Reading the database
    * - Page
      - What it covers
    * - :doc:`sqlalchemy`
-     - Schema reflection, the Inspector, connection pooling, foreign keys as a
-       dependency graph, and the DB-API driver layer underneath.
+     - Schema reflection, the Inspector, which queries touch your rows, foreign
+       keys as a dependency graph, and the DB-API driver layer underneath.
    * - :doc:`pandas`
      - The DataFrame, what it is used for here, and whether a dependency that
        heavy earns its place in a command-line tool.
@@ -56,8 +56,8 @@ Generating the code
    * - Page
      - What it covers
    * - :doc:`faker`
-     - Synthetic values, seeded determinism, and the two distinct roles Faker
-       plays: one at generation time, one inside the generated code.
+     - Synthetic values, how a column's type and name choose them, seeding, and
+       uniqueness.
    * - :doc:`jinja2`
      - A web templating engine pressed into generating Python source, where
        indentation is semantic and autoescaping would do harm.
@@ -75,8 +75,8 @@ The interfaces
      - Terminal rendering for the CLI, which is the primary interface: tables,
        panels, progress, and how output degrades when piped.
    * - :doc:`fastapi`
-     - The optional HTTP interface: lifespan, routers, OpenAPI generated from
-       type hints, and how much of it is actually implemented.
+     - The optional HTTP interface: routers, blocking work in threads, error
+       responses, and what keeps it to the local machine.
    * - :doc:`uvicorn`
      - The ASGI server underneath FastAPI, the event loop, and why a framework
        is not a server.
@@ -84,8 +84,8 @@ The interfaces
      - Runtime enforcement of type hints at the API boundary, and where that
        guarantee stops.
 
-Configuration and IO
-====================
+Configuration
+=============
 
 .. list-table::
    :header-rows: 1
@@ -95,10 +95,7 @@ Configuration and IO
      - What it covers
    * - :doc:`pyyaml`
      - Configuration files, the trust boundary of a deserialiser, and why
-       ``safe_load`` is not optional.
-   * - :doc:`aiofiles`
-     - Asynchronous file IO, and the widely misunderstood fact that file IO is
-       not natively asynchronous on most operating systems.
+       safe loading is not optional.
 
 Testing
 =======

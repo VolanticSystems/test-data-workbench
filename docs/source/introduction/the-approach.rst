@@ -33,10 +33,11 @@ Inference over naming and structure
 -----------------------------------
 
 Structure alone does not say what a column *means*. A ``VARCHAR(255)`` could
-hold an email address, a product name, or a postcode, and the generator that
-produces a plausible value differs in each case. The tool classifies tables
-and columns by name and shape, so a column called ``email_address`` gets
-addresses and one called ``created_at`` gets timestamps.
+hold an email address, a product name, or a postcode, and the code that
+produces a plausible value differs in each case. The tool reads that from the
+name, within what the declared type allows, so a text column called
+``email_address`` gets email addresses and one called ``created_at`` gets
+timestamps.
 
 This is heuristic, and heuristics are sometimes wrong. That admission is not a
 footnote; it drives the next decision.
@@ -59,17 +60,19 @@ Ordering derived, not guessed
 
 Because foreign keys form a directed graph, generation order comes from a
 topological sort of that graph rather than from anyone's memory of which
-tables depend on which. Parents are generated before children, so what comes
-out satisfies the constraints the database will actually enforce.
+tables depend on which. Parents are generated before children, and foreign keys
+are filled from the parents' actual rows, so what comes out can be inserted.
+``CHECK`` constraints are the exception; see :doc:`scope`.
 
 Values invented, not copied
 ---------------------------
 
 The schema supplies structure and the generators supply plausible values.
 Existing rows are never copied into the output, so there is no anonymisation
-step to get wrong. By default the analyzer does read a bounded sample of rows,
-to recognize patterns such as email addresses. Where even that is not
-permitted, metadata-only mode issues no queries against table contents at all.
+step to get wrong. By default the analyzer does count rows and read a bounded
+sample of them, to describe patterns such as email addresses on screen. Where
+even that is not permitted, metadata-only mode issues no queries against table
+contents at all.
 :doc:`../concepts/privacy` covers the guarantee and its limits.
 
 The three ideas underneath
@@ -78,10 +81,11 @@ The three ideas underneath
 Examined in full in :doc:`../concepts/design-principles`:
 
 - **Generated code is the product.** Source you own, not rows behind an API.
-- **Degrade, never fail.** Every generation path has a fallback ladder, so an
-  unrecognised table produces a plainer generator rather than a stack trace.
-- **Determinism on demand.** A seed makes a run reproducible byte for byte, so
-  a fixture that fails in CI fails identically on a developer machine.
+- **Degrade, never fail.** A column the tool does not recognise gets a plainer
+  value rather than a stack trace, and what could not be done is reported.
+- **Determinism on demand.** The same seed gives the same rows with the same
+  version of Faker, so a fixture that fails in CI fails identically on a
+  developer machine.
 
 :doc:`../concepts/architecture` follows the pipeline end to end.
 :doc:`scope` sets out where this approach stops being the right one.

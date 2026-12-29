@@ -19,7 +19,8 @@ foreign-key constraints your system relies on.
 Workbench treats referential integrity as a structural property enforced by
 generation *order*. Foreign keys discovered during analysis define a dependency
 graph, and tables are generated in topological order so that every referenced
-row exists before the rows that reference it. Parents before children, always.
+row exists before the rows that reference it. The value of a foreign key is then
+taken from one of those rows, never made up.
 
 Dependency ordering needs cycle handling
 =========================================
@@ -29,10 +30,10 @@ always so obliging: a table can reference itself (a category with a parent
 category), and two tables can reference each other. A sort that does not account
 for cycles either loops forever or crashes.
 
-The ordering in Workbench detects cycles and resolves them to a defined order
-rather than failing. This is treated as a first-class correctness concern, not
-an edge case, because a schema-adaptive tool cannot assume the schemas it meets
-are well-behaved.
+The ordering in Workbench breaks a cycle and ends in a defined order rather than
+failing. A table that refers to itself works in full: rows point at earlier rows
+of the same table. For a cycle between tables no order satisfies everyone, and
+the constraint check reports the references that miss.
 
 Determinism is a feature, not a default
 =======================================
@@ -41,9 +42,10 @@ A system built on random generation is nondeterministic unless determinism is
 engineered in. For test data this matters more than it first appears: a fixture
 that changes between runs turns a reproducible test into a flaky one.
 
-Workbench makes determinism opt-in and total. With a seed, generation is
-reproducible to the byte, a property covered in :doc:`../concepts/design-principles`
-and enforced by tests. The important subtlety is that determinism is fragile:
+Workbench makes determinism opt-in. With a seed, generation gives the same rows
+on any day and operating system, as long as the version of Faker stays the same.
+This is covered in :doc:`../concepts/design-principles` and enforced by tests.
+The important subtlety is that determinism is fragile:
 a single embedded timestamp or a single set-iteration ordering leak defeats it,
 which is why those leaks are closed deliberately rather than assumed absent.
 
@@ -52,10 +54,10 @@ Uniqueness under generation
 
 Columns with unique constraints (an ``email``, a ``username``) cannot simply be
 generated independently, because random generation will eventually collide.
-Specialized generators track values they have produced and regenerate on
-collision, so that a unique column stays unique across a batch. This is a small
-mechanism with outsized importance: a duplicate in a unique column fails the
-insert and invalidates the whole dataset.
+Generators for tables with unique constraints remember the values they have
+produced and make a new row on collision. The constraints come from the schema,
+not from column names, and may span several columns. This is a small mechanism
+with outsized importance: a duplicate in a unique column fails the insert.
 
 Realism versus simplicity
 =========================

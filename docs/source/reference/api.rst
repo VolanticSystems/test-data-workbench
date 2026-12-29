@@ -6,10 +6,11 @@ This page is generated from the source docstrings with
 `sphinx.ext.autodoc <https://www.sphinx-doc.org/en/master/usage/extensions/autodoc.html>`_.
 It covers the modules that make up the engine described in
 :doc:`../concepts/architecture`: the internal data models, the schema
-analyzer, the generator factory, the post-generation constraint check, and
-the defensive fallback manager. The REST surface built on top of these
-modules is documented separately in ``/docs`` (Swagger UI) when the FastAPI
-app is running; see :doc:`../technologies/fastapi`.
+analyzer, the generator factory and the two modules it relies on for values and
+names, and the constraint check. The last section is the defensive generator
+manager, a library class that the pipeline does not use. The REST surface built
+on top of the engine is documented separately in ``/docs`` (Swagger UI) when the
+FastAPI app is running; see :doc:`../technologies/fastapi`.
 
 Core data models
 ==================
@@ -31,6 +32,22 @@ Generator factory
 ====================
 
 .. automodule:: test_data_workbench.adaptation.generator_factory
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+Column values
+===================
+
+.. automodule:: test_data_workbench.core.values
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+Safe names
+===================
+
+.. automodule:: test_data_workbench.core.identifiers
    :members:
    :undoc-members:
    :show-inheritance:

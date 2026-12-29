@@ -60,8 +60,8 @@ table means because someone told it. A schema-adaptive one infers meaning from
 names and structure, and inference is fallible. Two design choices exist
 specifically to pay down that cost:
 
-- The :doc:`../concepts/fallback-ladder` guarantees that uncertain
-  classification degrades output quality gracefully instead of failing.
+- With the :doc:`../concepts/fallback-ladder`, a column the tool does not
+  understand gets a plainer value instead of failing the run.
 - :doc:`../concepts/design-principles` makes generated code the product, so a
   misclassification is a one-line fix rather than a defect you route around.
 

@@ -55,17 +55,23 @@ narrow is the reason the claims that remain are dependable.
 Known limits worth stating
 ==========================
 
-Classification is heuristic. It reads names and structure, so a column whose
-name conveys nothing useful gets a generic generator, and an unconventional
-naming scheme degrades results. This is why the output is editable source code
+Reading meaning from names is heuristic. A column whose name conveys nothing
+useful gets a plain value of its declared type, so an unconventional naming
+scheme gives less realistic data. This is why the output is editable source code
 rather than an opaque service: correcting a wrong guess is meant to be a
 one-line edit.
+
+``CHECK`` constraints are not taken into account. Deploy says which tables have
+them.
 
 Cyclic foreign keys have no valid topological ordering by definition. The tool
 terminates and produces an order rather than refusing to run, which is the
 right behaviour for a tool aimed at schemas it has never seen, but for a
-genuine cycle that order cannot satisfy every constraint at once.
+genuine cycle that order cannot satisfy every constraint at once. A table that
+refers to itself is not a problem.
 :doc:`../technologies/sqlalchemy` covers the mechanism and its limits.
+
+One database schema is read at a time.
 
 Supported engines are SQLite and PostgreSQL today.
 :doc:`../getting-started/installation` has the current details.

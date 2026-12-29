@@ -6,11 +6,13 @@ Point it at a database. Get realistic, relationally intact test data back.
 Test Data Workbench connects to a database, reads its schema, works out what
 each table and column represents, and writes Python generators that produce
 plausible data for it. The generators come out as readable source you can edit
-and commit, and insertion order respects foreign keys.
+and commit. Run together, they produce linked rows that respect the types,
+lengths, unique keys and foreign keys of the database.
 
-By default the analysis samples a small number of existing rows to recognize
-patterns such as email addresses. With ``--metadata-only`` it reads the
-structure alone and never queries the contents of a table.
+By default the analysis also counts rows, and reads up to 100 rows from each of
+the first five tables to describe patterns such as email addresses on screen.
+With ``--metadata-only`` it reads the structure alone and never queries the
+contents of a table.
 
 It supports SQLite and PostgreSQL, installs as a single command-line tool, and
 takes about a minute to try.
@@ -27,7 +29,11 @@ Try it
 
    # Or against your own database
    tdw analyze "sqlite:///shop.db"
-   tdw deploy  "sqlite:///shop.db" --output ./generated --seed 42
+   tdw deploy  "sqlite:///shop.db" --output ./generated
+
+   # Then generate linked data for every table, as JSON, CSV or SQL
+   pip install faker pyyaml
+   python generated/generate.py --scenario testing --format sql --seed 42
 
 :doc:`getting-started/installation` covers the other install methods and the
 PostgreSQL extra.
@@ -48,9 +54,9 @@ boundary: who it is for, when it is the wrong choice, and what it will never do.
 
 **Understanding how it works.** :doc:`concepts/architecture` follows the
 pipeline end to end. :doc:`concepts/schema-adaptation` covers how an unknown
-schema is classified, :doc:`concepts/fallback-ladder` covers what happens when
-that classification fails, and :doc:`concepts/privacy` covers the data-access
-guarantees and their limits.
+schema is classified, :doc:`concepts/fallback-ladder` covers how a value is
+chosen when a name or type says little, and :doc:`concepts/privacy` covers the
+data-access guarantees and their limits.
 
 **Looking up a specific technology.** :doc:`technologies/index` is a menu of
 the whole stack, one page each, covering what the library does here, the idea
@@ -113,7 +119,6 @@ underneath it, the sharp edges, and verified links for going deeper.
    technologies/uvicorn
    technologies/pydantic
    technologies/pyyaml
-   technologies/aiofiles
    technologies/pytest
 
 .. toctree::

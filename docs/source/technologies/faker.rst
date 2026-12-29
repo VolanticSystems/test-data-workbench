@@ -2,10 +2,10 @@
 Faker
 =====================================================================================================
 
-Faker is the value engine: whatever ends up in a generated column, in the
-overwhelming majority of cases, came out of a Faker provider method. It shows
-up in this project in two genuinely different roles, and telling them apart
-is the point of this chapter.
+Faker supplies the values that have to look like something: names, email
+addresses, streets, text. Numbers, dates and choices come from Python's own
+``random`` module. Faker shows up in this project in two genuinely different
+roles, and telling them apart is the point of this chapter.
 
 Why Faker
 -----------------------------------------------------------------------------------------------------
@@ -42,8 +42,8 @@ instead.
 
 That distinction matters more for test fixtures than it first looks. Because
 the sequence is deterministic given a starting state, seeding the generator
-(``Faker.seed(n)``) fixes that starting state, and every subsequent call
-becomes reproducible: two runs with the same seed produce byte-identical
+fixes that starting state, and every subsequent call becomes reproducible: two
+runs with the same seed and the same version of Faker produce the same
 output. That is precisely what a test suite needs. A fixture that changes
 between runs turns a reproducible failure into a flaky one; a fixture that
 reproduces means a CI failure can be recreated exactly on a developer's own
@@ -70,33 +70,27 @@ How it fits this project
 
 Faker plays two distinct roles here, and only one of them is Faker being
 called by this project's own code. ``src/test_data_workbench/cli/demo.py``
-instantiates a ``Faker()`` and calls it directly to seed the bundled SQLite
-demo database. Everywhere else that matters more, in
-``src/test_data_workbench/adaptation/generator_factory.py`` and
-``src/test_data_workbench/core/template_generator.py``, this project does not
-call Faker at all. Those modules write Python *source text* that calls Faker,
-through Jinja2 templates (see :doc:`jinja2`). The generator classes that
-result, and that ``tdw deploy`` writes to disk, contain their own
-``from faker import Faker`` and their own calls into it; Faker is a runtime
-dependency of the code you receive, exactly as the design decision described
-in :doc:`../concepts/design-principles` ("generated code is the product")
-would predict.
+instantiates a ``Faker()`` and calls it directly to fill the bundled SQLite
+demo database. Everywhere else, this project does not call Faker to produce a
+value. ``core/values.py`` decides which call a column needs and returns it as
+source text, and ``adaptation/generator_factory.py`` and
+``core/template_generator.py`` put that text into Python modules through Jinja2
+templates (see :doc:`jinja2`). The generator classes that result, and that
+``tdw deploy`` writes to disk, contain their own ``from faker import Faker``
+and their own calls into it. Faker is a runtime dependency of the code you
+receive, as the design decision described in
+:doc:`../concepts/design-principles` ("generated code is the product") would
+predict.
 
 Two call sites
 -----------------------------------------------------------------------------------------------------
 
-Faker is called from two genuinely different places in this codebase: the
-tool's own code, directly, and the generator code the tool writes and hands
-back to you.
-
-Called directly, at generation time
+Called directly, for the demo
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-``build_demo_database`` in ``cli/demo.py`` is the one place in this codebase
-where the *tool itself* runs Faker to produce values, rather than writing code
-that will. It seeds once via the shared ``seed_generation`` helper (see
-`Seeding and reproducibility: two seed calls, not one`_), creates a single
-``Faker()`` instance, and passes it into a handful of small insert helpers:
+``build_demo_database`` in ``cli/demo.py`` is the one place where the *tool
+itself* runs Faker to produce values, rather than writing code that will. It
+creates a single ``Faker()`` instance and passes it to small insert helpers:
 
 .. code-block:: python
 
@@ -105,353 +99,175 @@ that will. It seeds once via the shared ``seed_generation`` helper (see
        "VALUES (?, ?, ?, ?, ?, ?)",
        (
            i,
-           fake.user_name(),
+           fake.unique.user_name(),
            fake.unique.email(),
            fake.first_name(),
            fake.last_name(),
-           fake.date_time_this_year().isoformat(),
+           _moment(),
        ),
    )
 
-This is the ``tdw demo`` zero-setup path: it exists purely to build a small,
-plausible-looking SQLite database for someone to point the rest of the tool at
-without a database of their own. It is a legitimate but minor role: five
-insert helpers, one shared ``Faker`` instance, done.
+``_moment()`` picks a time in a fixed year. Faker's own relative dates, such as
+``date_time_this_year()``, depend on today's date, and would make the same seed
+give a different database next year.
 
 Called from the code it writes
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The role that matters is the opposite direction. ``generator_factory.py``'s
-``_create_generic_generator`` (and its four sibling entity-specific methods)
-builds a Jinja2 ``Template`` whose rendered output is a complete Python module:
-
-.. code-block:: jinja
-
-   from faker import Faker
-   from typing import Dict, Any, Optional, List
-   import random
-
-   class {{ class_name }}Generator:
-       """Generated generic data generator."""
-
-       def __init__(self, {% if has_relations %}reference_data: Dict[str, List[Any]] = None, {% endif %}seed: Optional[int] = None):
-           self.fake = Faker()
-   {%- if has_relations %}
-           self.reference_data = reference_data or {}
-   {%- endif %}
-   {%- if has_sequential_pk %}
-           self._pk_counter = 0
-   {%- endif %}
-   {%- if uses_self_reference_helper %}
-           self._self_generated: Dict[str, list] = {}
-   {%- endif %}
-           if seed is not None:
-               Faker.seed(seed)
-               random.seed(seed)
-
-The ``{{ }}`` and ``{% %}`` markers are Jinja2 syntax, not Python; once
-rendered for a real table, this becomes an ordinary ``.py`` file that imports
-``faker`` on its own account. ``GeneratorFactory`` (the tool) never imports or
-calls Faker to produce a value; it only ever emits text that, once written to
-disk and run, does. The same is true of ``core/template_generator.py``'s
-``TeamTemplateGenerator``, which renders the three skill-level contribution
-templates described in :doc:`jinja2`; every one of them also opens with
-``from faker import Faker``. Treat every ``self.fake.something()`` you read in
-this chapter as a description of code the tool *writes*, unless the surrounding
-text says otherwise.
-
-Provider selection per column: names before types
------------------------------------------------------------------------------------------------------
-
-``generator_factory.py`` decides which Faker method a column gets through two
-layers, checked in order, in ``_get_column_generator`` and duplicated inline in
-the entity-specific generator methods. **Column-name patterns are checked
-first**, regardless of the column's declared SQL type:
+The role that matters is the opposite direction. This is the start of a
+generated module, as ``tdw deploy`` writes it for the demo's ``users`` table:
 
 .. code-block:: python
 
-   if 'email' in col_name_lower:
-       return 'self.fake.email()'
-   elif 'phone' in col_name_lower:
-       return 'self.fake.phone_number()'
-   elif 'name' in col_name_lower:
-       return name_expression(column.name, table_name)
-   elif 'address' in col_name_lower:
-       return 'self.fake.address()'
-   elif 'city' in col_name_lower:
-       return 'self.fake.city()'
-   elif 'country' in col_name_lower:
-       return 'self.fake.country()'
-   elif 'url' in col_name_lower:
-       return 'self.fake.url()'
+   from faker import Faker
+
+   TABLE = 'users'
+
+   # Columns whose combined values may not repeat.
+   UNIQUE = [('username',), ('email',)]
+
+
+   class UsersGenerator:
+
+       def __init__(self, reference_data: Optional[Dict[str, List[Any]]] = None, seed: Optional[int] = None):
+           self.fake = Faker()
+           self.rng = random.Random(seed)
+           if seed is not None:
+               self.fake.seed_instance(seed)
+
+Treat every ``self.fake.something()`` you read in this chapter as a description
+of code the tool *writes*, unless the surrounding text says otherwise.
+
+Choosing the call: type first, then name
+-----------------------------------------------------------------------------------------------------
+
+``value_expression`` in ``core/values.py`` picks the expression for a column.
+**The declared type decides which kinds of value are valid.** Only a text column
+can get an email address; an integer column gets an integer, whatever it is
+called. Numbers, dates and booleans do not need Faker at all:
+
+.. code-block:: python
+
+   "boolean": _fixed("self.rng.random() < 0.5"),
+   "date": _date,
+   "datetime": _datetime,
+   "time": _fixed("self._datetime().time().isoformat()"),
+   "interval": _fixed("f'{self.rng.randint(1, 72)} hours'"),
+   "uuid": _fixed("self.fake.uuid4()"),
+
+**The column's name decides what is plausible within the type.** For text, the
+name is split into words, so that ``emailAddress`` and ``email_address`` are
+read the same way, and the words are looked up in turn:
+
+.. code-block:: python
+
+   if named & {"street", "address"}:
+       return "self.fake.street_address()", None
+   if "city" in named or "town" in named:
+       return "self.fake.city()", None
+   if "country" in named:
+       return "self.fake.country()", None
+
+The second item is the longest text the expression can produce, or ``None`` if
+there is no limit. If that may exceed the length of the column, the expression
+is cut to fit: ``self.fake.email()`` becomes ``self.fake.email()[:50].strip()``
+for a ``VARCHAR(50)``. Very short columns get values made for the length, such
+as ``self.fake.country_code()`` for a ``CHAR(2)`` country.
 
 ``name_expression`` in ``core/naming.py`` tells the kinds of name apart: first
 and last names, usernames, companies, files, people, and things such as
-categories.
+categories. Names that mean a date, such as ``created_at``, give a date even in
+a text column, because SQLite databases usually store dates that way.
 
-**The declared type is the fallback**, via a fixed dictionary:
+If the name says nothing, a text column gets ``self.fake.text()`` of at most 50
+characters. :doc:`../concepts/fallback-ladder` describes the whole order.
 
-.. code-block:: python
-
-   self.faker_mapping = {
-       'varchar': 'self.fake.text',
-       'text': 'self.fake.text',
-       'integer': 'self.fake.random_int',
-       'bigint': 'self.fake.random_int',
-       'decimal': 'self.fake.pydecimal',
-       'numeric': 'self.fake.pydecimal',
-       'boolean': 'self.fake.boolean',
-       'date': 'self.fake.date',
-       'timestamp': 'self.fake.date_time',
-       'timestamptz': 'self.fake.date_time_this_year',
-       'uuid': 'self.fake.uuid4'
-   }
-
-A generic ``varchar``/``text`` type is deferred to name-based temporal
-detection (``_temporal_kind``) before this mapping is trusted, because SQLite
-in particular stores timestamps with TEXT affinity, and a declared type of
-"text" alone cannot tell the factory whether a column is really a date. If
-neither layer matches anything, the column falls all the way through to
-``self.fake.text(max_nb_chars=50)``, the same "always produces something"
-floor described in :doc:`../concepts/fallback-ladder`, applied one column at a
-time rather than one table at a time.
-
-Primary keys: a counter or a uuid, and neither one is random
+Primary keys: a counter, not a random number
 -----------------------------------------------------------------------------------------------------
 
-Primary keys are the one case where the type-based mapping above is
-deliberately overridden before it ever runs. An integer-typed primary key does
-not get ``self.fake.random_int()`` from the table above; it gets a contiguous,
-instance-level counter instead:
+An integer primary key is numbered 1, 2, 3 and so on, and the count continues
+if ``generate()`` is called again on the same instance. A real auto-increment
+key looks like that, and a counter never repeats. Text and UUID keys get
+random values and are checked for uniqueness. A key column that is also a foreign
+key takes its value from the parent row. A column that the database always fills
+in itself is left out of the row.
 
-.. code-block:: python
-
-   def _needs_sequential_pk(self, column: Column) -> bool:
-       """True if this column is an integer-typed primary key and should
-       therefore get a contiguous sequence (1, 2, 3, ...) instead of a
-       random or uuid value. Non-integer primary keys (uuid, string,
-       etc.) are left to their existing type/name-based strategy."""
-       return column.is_primary_key and self._is_integer_column(column)
-
-A real auto-increment primary key is contiguous across the whole table, and a
-randomly-drawn integer is not, so this is a case where the correct choice is
-to bypass Faker's randomness entirely for the sake of realism. A non-integer
-primary key (typically ``uuid``) keeps a different, still-not-random-looking
-strategy: ``self.fake.uuid4()``, unconditionally, whenever the column's own
-name contains ``id``. Both are exceptions to "let the type or name pick a
-provider" carved out specifically because a primary key's shape matters more
-than its plausibility as fake data.
-
-Entity-specialized calls
+Seeding: one instance at a time
 -----------------------------------------------------------------------------------------------------
 
-The four entity-specific generator methods (user, product, order, review)
-layer domain-appropriate Faker calls on top of the generic mapping, choices
-about which provider *reads right* for a field rather than which one merely
-type-checks: ``self.fake.catch_phrase()`` for a product name or title (a
-punchy business-speak phrase reads more like a product name than lorem ipsum
-does), ``self.fake.text(max_nb_chars=200)`` for a product description, and
-``self.fake.text(max_nb_chars=300)`` for a review comment. A review's numeric
-``rating`` is not Faker-derived at all; it is generated once per record with
-plain ``random.randint(1, 5)`` and reused for both the ``rating`` column and
-any validation that checks it stayed in range.
+A generator has two random sources, a ``random.Random`` and a ``Faker``, and
+seeds both. Both belong to the instance. ``Faker.seed()``, by contrast, is a
+classmethod that reseeds the source shared by every ``Faker`` in the process,
+and ``random.seed()`` does the same for the standard module. With those, creating
+a second generator would change what the first one produces next. With
+``seed_instance()`` generators cannot disturb each other, or your own code.
 
-Seeding and reproducibility: two seed calls, not one
------------------------------------------------------------------------------------------------------
+``generate.py --seed 42`` passes the same seed to every generator. Because each
+one starts from the same state, two tables can show the same value in the same
+position, for example an identical timestamp. To avoid that, give each
+generator a seed of its own in ``generate.py``.
 
-Both ``tdw deploy`` and ``tdw demo`` accept an optional ``--seed``. It flows
-through one shared helper, called once, before any schema analysis or
-generation begins:
+``tdw demo --seed`` does use the process-wide calls, once, before it fills the
+demo database. ``tdw deploy --seed`` makes them too, but deploy draws no random
+values that reach its files, so the option changes nothing there.
 
-.. code-block:: python
-
-   def seed_generation(seed: Optional[int]) -> None:
-       """Seed Python's random module and Faker for reproducible output.
-
-       A no-op when ``seed`` is ``None`` (the default, unseeded behavior).
-       """
-       if seed is None:
-           return
-       random.seed(seed)
-       Faker.seed(seed)
-
-Every generated generator's ``__init__`` repeats the same pair of calls:
-
-.. code-block:: python
-
-   if seed is not None:
-       Faker.seed(seed)
-       random.seed(seed)
-
-Both calls are necessary, and it is not redundancy. ``Faker.seed()`` is a
-classmethod: it reseeds Faker's shared random source process-wide, which is
-what makes every ``Faker()`` instantiated afterward, in every generator, draw
-from the same seeded state rather than an independently-seeded one. But not
-every random choice in the generated code goes through Faker at all. The
-product generator's price, for instance, is plain standard-library
-``random``, not a Faker provider:
-
-.. code-block:: python
-
-   gen = f"round(random.uniform(10, 1000), 2)"
-
-and category selection is ``random.choice(self.categories)`` over a hardcoded
-list, again bypassing Faker entirely. Seeding only ``Faker`` would leave every
-one of these ``random.*`` calls, and the self-referential foreign-key
-selection logic in the generic template (which calls ``random.random()`` and
-``random.choice()`` directly), unseeded and therefore non-reproducible. Both
-seed calls exist because both random sources are genuinely in use, and
-``_seeding.py``'s module docstring says as much: seeding happens once, at CLI
-entry, "before any schema analysis, database population, or code generation
-happens," specifically so that no call has already consumed random state
-before the seed lands.
-
-Uniqueness: two different strategies, and one real gap
+Uniqueness follows the schema
 -----------------------------------------------------------------------------------------------------
 
 Faker does not guarantee unique output by default; two calls to
 ``fake.email()`` can return the same address, especially as a batch grows.
-This project handles that in two different ways depending on which of the two
-call sites (above) is doing the generating.
 
-In the code the tool *writes*, the user and customer templates track what they
-have already produced themselves, in a plain instance-level set, rather than
-relying on Faker's own uniqueness machinery:
+The analyzer reads the primary key, unique constraints and unique indexes of
+each table. If a generator could produce duplicates in them, it remembers the
+values it has used and makes a new row on collision:
 
 .. code-block:: python
 
-   def _unique_email(self) -> str:
-       """Generate unique email address."""
-       while True:
-           email = self.fake.email()
-           if email not in self._generated_emails:
-               self._generated_emails.add(email)
-               return email
+   for _ in range(1000):
+       row = self._row(self._count + 1)
+       keys = [(columns, tuple(row[c] for c in columns)) for columns in UNIQUE]
+       keys = [key for key in keys if None not in key[1]]
+       if not any(key in self._seen for key in keys):
+           self._seen.update(keys)
+           break
+   else:
+       raise ValueError(f"{TABLE}: no unused values left for {UNIQUE} after {self._count} rows")
 
-This is a deliberate readability choice, not an oversight: :doc:`../concepts/design-principles`
-treats generated code as something a reader unfamiliar with Faker has to be
-able to follow and edit, and a loop-and-retry against a local set reads more
-plainly than the semantics of a stateful proxy object.
-
-In the code the tool runs *itself* (``build_demo_database``, see `Two call
-sites`_ above), there is no such concern about an unfamiliar reader, and the
-demo seeder reaches for Faker's built-in uniqueness proxy directly instead:
-``fake.unique.email()``. Per Faker's own documentation, ``.unique`` guarantees
-a returned value has not been produced before for the lifetime of that
-``Faker`` instance, and raises ``UniquenessException`` if it runs out of room
-to keep that promise.
-
-The real gap is that neither mechanism is driven by the schema's actual unique
-constraints. ``core/models.py`` defines ``ConstraintType.UNIQUE`` as a value
-schema metadata can carry, but the schema analyzer never populates it (there
-is no call to SQLAlchemy's ``get_unique_constraints`` anywhere in this
-codebase), and ``generator_factory.py`` never checks it either. The dedup
-handling above is triggered purely by a column being *named* something
-containing ``email``; a schema with a real unique constraint on, say, a
-``username`` or a ``sku`` column gets no deduplication at all, and the two
-values can collide the same way any unseeded Faker output can. Worth noting:
-the team-facing ``config.yaml`` that ``ConfigurationBuilder`` writes reports
-``'unique_constraints': True`` unconditionally, for every schema, regardless
-of whether any dedup logic actually applies to that schema's unique columns.
+This works for keys of several columns, which Faker's own ``.unique`` proxy
+cannot express. The proxy guards one method at a time, and is used only in the
+demo seeder.
 
 Locale: none configured
 -----------------------------------------------------------------------------------------------------
 
-Nowhere in this codebase does a ``Faker()`` call pass a locale. Every
-instantiation, in the generated-user, generated-product, generated-order,
-generated-review, and generic templates in ``generator_factory.py``, in the
-three skill-level templates in ``template_generator.py``, and in the
-demo-database seeder in ``cli/demo.py``, is a bare ``Faker()``. That means every value this
-project produces, across every table and every generator, comes from Faker's
-default locale (``en_US``). If a project needed locale-appropriate data, for
-instance Dutch-shaped addresses and phone numbers for a Netherlands-facing
-schema, nothing here currently selects one; per the "correctability" principle
-in :doc:`../concepts/design-principles`, that would be a one-line edit to the
-emitted ``Faker()`` call in the generated file, not a configuration option
-this tool currently exposes.
-
-A custom provider that is defined but never registered
------------------------------------------------------------------------------------------------------
-
-``ConfigurationBuilder.generate_faker_providers`` builds a custom Faker
-provider, structurally correct Faker usage that this project's generated code
-never actually gets to use:
-
-.. code-block:: python
-
-   def generate_faker_providers(self, entity_types: Dict[str, EntityType]) -> List[BaseProvider]:
-       """Create custom Faker providers matching schema patterns."""
-       providers = []
-
-       # E-commerce specific provider
-       class EcommerceProvider(BaseProvider):
-           """Custom provider for e-commerce data."""
-
-           def product_category(self):
-               ...
-
-           def order_status(self):
-               ...
-
-           def product_sku(self):
-               ...
-
-           def price(self, min_price=5.0, max_price=500.0):
-               ...
-
-           def customer_tier(self):
-               ...
-
-       providers.append(EcommerceProvider)
-
-       return providers
-
-``EcommerceProvider`` subclasses Faker's own ``faker.providers.BaseProvider``
-correctly, and its five methods (bodies omitted above for length) are
-reasonable domain-specific generators. But nothing in this codebase ever calls
-``some_faker_instance.add_provider(EcommerceProvider)``, the step that would
-actually attach it to a ``Faker`` object and make ``fake.product_sku()``
-callable. No generated generator template references it, and
-``rapid_deployment.py`` never wires its return value into anything downstream.
-The one test that touches it, ``test_faker_providers_returned``, only asserts
-``len(providers) >= 1``, which passes whether or not the provider is ever
-registered anywhere. Product categories and prices in the actual generated
-product template come from a hardcoded ``self.categories`` list and
-``random.uniform``, not from this provider. As written, ``EcommerceProvider``
-is real, correct, tested-to-exist Faker provider code that nothing in the
-system currently uses.
+Nowhere in this codebase does a ``Faker()`` call pass a locale, so every value
+comes from Faker's default locale, ``en_US``. If you need, for instance,
+Dutch-shaped addresses, edit the ``Faker()`` call in the generated file to
+``Faker("nl_NL")``. The tool has no option for it. Phone numbers are not affected
+by the locale, since they are generated from a fixed pattern.
 
 Sharp edges and limits
 -----------------------------------------------------------------------------------------------------
 
-**Plausible is not real.** Every value Faker produces is shaped like real
-data and is not real data. A ``self.fake.email()`` result is not deliverable;
-``self.fake.phone_number()`` does not reach anyone; ``self.fake.address()``
-will not geocode. Faker's provider set includes fields with even sharper
-failure modes if this project ever reached for them (an IBAN provider exists
-in Faker itself, unused here, and its output looks exactly like a real IBAN
-without being tied to any real bank). Nothing generated by this project, or by
-Faker generally, should be fed into anything that validates real-world
-identity, address, or payment data.
+**Plausible is not real.** Every value is shaped like real data and is not real
+data. Nothing generated by this project, or by Faker generally, should be fed
+into anything that validates real-world identity, address, or payment data. The
+reverse also holds: ``self.fake.email()`` uses the reserved ``example`` domains,
+but the short addresses made for columns under 40 characters end in ``x.io``.
+Do not send mail to generated addresses.
 
-**Uniqueness is name-driven, not constraint-driven.** As covered above, only
-columns whose *name* contains ``email`` get any deduplication in generated
-code. A genuinely unique-constrained column with a different name gets none,
-and Faker does not enforce uniqueness on its own; collisions in a large enough
-batch are a real, currently unguarded possibility.
+**The same seed needs the same Faker.** Its word lists change between releases.
+Pin the version of Faker where you depend on exact values.
 
-**Locale coverage is unexercised, not unsupported.** Faker itself supports a
-large number of locales, but as covered above, this project always uses the
-default (``en_US``). Anyone relying on generated data to look correct for a
-non-US locale needs to know that today it will not, without a manual edit to
-the emitted code.
+**Unique values can run out.** A unique column of a type with few values cannot
+fill many rows. The generator gives up after 1,000 attempts at one row and says
+which columns are the problem.
 
 **Never for secrets.** Faker sits on a Mersenne Twister PRNG (see `The idea
 underneath`_), the same generator Python's own documentation calls
-"completely unsuitable for cryptographic purposes." Nothing in this codebase
-currently misuses Faker this way, but a ``self.fake.uuid4()`` or a
-Faker-derived string can look enough like a token or a credential that the
-temptation exists. It should never be used for one.
+"completely unsuitable for cryptographic purposes." A ``self.fake.uuid4()`` can
+look enough like a token that the temptation exists. It should never be used for
+one.
 
 Learn more resources
 -----------------------------------------------------------------------------------------------------
@@ -464,10 +280,11 @@ Official documentation
   instance and the ``seed()`` method work.
 - `Using the Faker Class <https://faker.readthedocs.io/en/stable/fakerclass.html>`_:
   covers ``Faker.seed()`` as a classmethod, ``seed_instance()`` for
-  per-instance seeding, and the ``.unique`` proxy plus ``UniquenessException``.
+  per-instance seeding, which the generated code uses, and the ``.unique``
+  proxy.
 - `Standard Providers <https://faker.readthedocs.io/en/stable/providers.html>`_:
   the full list of built-in providers, useful when picking a method by hand
-  instead of relying on this project's name/type mapping.
+  instead of the one this project chose.
 - `The Python random module <https://docs.python.org/3/library/random.html>`_:
   Python's own documentation for the module Faker is built on, including the
   Mersenne Twister attribution and the explicit warning that it is not

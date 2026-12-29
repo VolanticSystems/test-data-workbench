@@ -5,7 +5,7 @@ Rich
 Rich is the presentation layer for the ``tdw`` command line tool. It does not decide
 what to analyze, generate, or validate; it takes the plain Python values the CLI
 already computed and turns them into readable terminal output: tables, panels,
-a spinner, a live-updating status display, and two interactive prompts.
+a spinner, and a live-updating status display.
 
 Why Rich
 ------------------------------------------------------------------------------------------
@@ -15,17 +15,15 @@ it as the package's only console script, ``tdw = "test_data_workbench.cli.main:m
 under ``[project.scripts]``, and this documentation site's own technology overview
 describes the alternative, FastAPI, as "the optional REST interface, with automatic
 OpenAPI docs" (:doc:`fastapi`). Every one of the four subcommands ``cli/main.py``
-registers (``analyze``, ``deploy``, ``validate``, ``demo``) prints something
-back to the terminal before it does anything else useful: a discovered table list, a
+registers (``analyze``, ``deploy``, ``validate``, ``demo``) reports to the
+terminal: a discovered table list, a
 deployment's phase-by-phase status, a validation verdict. For most
 users of this tool, that printed output is the whole product experience, not a log
 trailing behind it.
 
 ``pyproject.toml`` pins ``rich>=13.7.0`` as an unconditional runtime dependency, not
-an optional extra, and that placement matches how the code uses it: ``Console``,
-``Table``, ``Panel``, ``Progress``, and ``Live`` objects are constructed unconditionally
-inside ``analyze.py``, ``deploy.py``, and ``validate.py``. Without Rich
-installed, those modules do not merely look worse; they fail to import.
+an optional extra, and that placement matches how the code uses it. Without Rich
+installed, the CLI modules do not merely look worse; they fail to import.
 
 The idea underneath
 ------------------------------------------------------------------------------------------
@@ -92,10 +90,9 @@ Console lifecycle: one instance per module
 ------------------------------------------------------------------------------------------
 
 Each of the four CLI modules creates its own module-level ``console = Console()``
-once, at import time, and every function in that module writes through that same
-object rather than constructing a new ``Console`` per call: ``analyze.py`` line 18,
-``deploy.py`` line 19, ``validate.py`` line 18, and ``demo.py``
-line 20 all follow the identical pattern.
+once, at import time, and the functions in that module write through that same
+object rather than constructing a new ``Console`` per call. There is one exception,
+for JSON output, described under `Output for programs`_.
 
 This is a module-level singleton, not a single object shared across the whole
 ``tdw`` process. ``tdw demo`` makes that visible: ``demo.py`` builds its own
@@ -132,16 +129,18 @@ and validation findings (``validate.py``).
    table.add_column("Estimated Rows", justify="right", style="yellow")
 
    for table_info in schema_info.tables:
+       row_count = table_info.row_count
        table.add_row(
-           table_info.name,
+           shown(table_info.name),
            table_info.entity_type.value,
            str(len(table_info.columns)),
-           str(row_count) if row_count is not None and row_count > 0 else "Unknown",
+           str(row_count) if row_count is not None else "Unknown",
        )
 
 Column ``style=`` is a declarative mechanism distinct from the inline markup covered
-below: it styles every cell in that column automatically, so ``add_row`` only ever
-passes plain strings. ``analyze.py`` builds up to three of these tables in one
+below: it styles every cell in that column automatically, so ``add_row`` only
+passes plain strings. ``shown()`` makes a database name safe to print; see
+`Names from the database`_. ``analyze.py`` builds up to three of these tables in one
 ``analyze`` call: the one above, a "Potential PII columns" table gated on
 ``schema_info.pii_columns``, and a "Detected Relationships" table gated on
 ``schema_info.relationships``. ``validate.py``'s ``display_validation_results`` uses
@@ -182,12 +181,9 @@ A recurring project-level convention, not a Rich feature by itself but one ``Pan
 makes visually distinct from the data printed above it, is a "next steps" panel or
 line block on every successful command: ``analyze.py``'s "Recommendations" panel
 suggests running ``tdw deploy``, then ``tdw validate``;
-``deploy.py`` prints a "Next steps" list suggesting ``tdw validate``;
-``validate.py``'s "Good to go" panel closes out its own command the same way.
-Through these panels, the
-subcommands read like stops on one guided pipeline (``analyze`` to ``deploy`` to
-``validate``), even though nothing at the code level
-enforces that order.
+``deploy.py`` prints a "Next steps" list suggesting ``generate.py`` and ``tdw
+validate``. Through these, the subcommands read like stops on one guided
+pipeline, even though nothing at the code level enforces that order.
 
 Progress and Live: the two long-running commands
 ------------------------------------------------------------------------------------------
@@ -204,20 +200,20 @@ uses an indeterminate spinner:
    with Progress(
        SpinnerColumn(),
        TextColumn("[progress.description]{task.description}"),
-       console=console,
+       # Not stdout, which may be going to a program that reads JSON.
+       console=console if format != "json" else Console(stderr=True),
    ) as progress:
        task = progress.add_task("Connecting to database...", total=None)
 
        try:
-           analyzer = SchemaAnalyzer()
+           ...
            progress.update(task, description=description)
            schema_info = await analyzer.analyze_production_schema(
-               connection_string, metadata_only=metadata_only
+               connection_string, metadata_only=metadata_only, schema=schema
            )
            progress.remove_task(task)
-       except Exception as e:
+       except Exception:
            progress.remove_task(task)
-           console.print(f"[bold red]Analysis failed:[/bold red] {e}")
            raise
 
 ``total=None`` is what makes the task indeterminate rather than a percentage bar.
@@ -225,9 +221,7 @@ uses an indeterminate spinner:
 Rich's own predefined style names for progress output, not a hand-picked color. The
 task is removed with ``progress.remove_task(task)`` on both the success path and,
 inside the ``except`` block, before the caught exception is re-raised; there is no
-"completed" state shown, only "in progress" followed by disappearance. Note that the
-failure message is printed through ``console`` while the ``with Progress(...)``
-block is technically still open, the same pattern noted for ``Live`` above.
+"completed" state shown, only "in progress" followed by disappearance.
 
 ``deploy.py`` knows something ``analyze.py`` does not: there are exactly three named
 phases ("Schema Discovery", "Generator Creation", "Template Generation"), each with
@@ -244,21 +238,9 @@ table in place, rather than a spinner with no structure:
            live.update(render_phase_table(time.time() - start_time))
 
            result: AdaptationResult = await adapter.analyze_and_adapt(
-               connection_string, output_dir, metadata_only=metadata_only
+               connection_string, output_dir, metadata_only=metadata_only, schema=schema, force=force
            )
-
-           phase_times = getattr(adapter, "phase_times", {})
-           for phase_name, phase_key in [
-               ("Schema Discovery", "schema_discovery"),
-               ("Generator Creation", "generator_creation"),
-               ("Template Generation", "template_generation"),
-           ]:
-               if phase_key in phase_times:
-                   phases[phase_name]["time"] = phase_times[phase_key]
-                   phases[phase_name]["status"] = (
-                       "done" if phase_times[phase_key] <= phases[phase_name]["target"] else "over"
-                   )
-
+           ...
            total_time = time.time() - start_time
            live.update(render_phase_table(total_time))
 
@@ -267,8 +249,8 @@ called twice in this path: once right after "Schema Discovery" is marked
 ``"running"``, and once at the very end after ``phase_times`` comes back from the
 single, already-completed ``await adapter.analyze_and_adapt(...)`` call. "Generator
 Creation" and "Template Generation" never pass through a visible ``"running"``
-state; the table jumps from ``"pending"`` straight to a final ``"done"`` or
-``"over"`` in that last update, because nothing inside ``analyze_and_adapt`` reports
+state; the table jumps from ``"pending"`` straight to a final ``"done"``,
+``"over"`` or ``"failed"`` in that last update, because nothing inside ``analyze_and_adapt`` reports
 back to ``live.update()`` while it runs. ``refresh_per_second=4`` governs how often
 Rich would redraw if the content changed, not how often the content actually
 changes here.
@@ -282,34 +264,55 @@ appear side by side in the same functions. One is declarative: ``Table.add_colum
 that style a whole column or a whole border without any markup syntax in the text
 itself. The other is inline: literal ``[tag]...[/tag]`` markup embedded directly in
 the string passed to ``console.print()`` or built into a ``Panel``'s body, for
-example ``f"[bold red]{e}[/bold red]"`` in ``deploy.py``'s failure panel, or
-``f"[green]Results saved to {output_file}[/green]"`` in ``analyze.py``. Every module
+example ``f"[green]Results saved to {escape(output_file)}[/green]"`` in
+``analyze.py``. Every module
 in the CLI uses the inline form somewhere. ``Console``'s default ``markup=True``
 behavior parses those brackets out of a string and turns them into styled spans
-before anything reaches the terminal, which matters for the JSON output finding
-below.
+before anything reaches the terminal. That includes brackets that were never
+meant as markup, which is the subject of the next section.
+
+Names from the database
+------------------------------------------------------------------------------------------
+
+A table can be called ``[red]orders`` or contain a terminal control sequence. Printed
+as it is, such a name would change the colors, or make the terminal clear the screen
+or hide text. Every database name therefore passes through one function:
+
+.. code-block:: python
+
+   def shown(name: str) -> str:
+       """A database name, safe to print: no control characters and no Rich markup."""
+       return escape(printable(name))
+
+``printable`` replaces control characters, and Rich's own ``escape`` marks brackets
+as literal text. Error messages get the same treatment, since they may quote a name.
+
+Output for programs
+------------------------------------------------------------------------------------------
+
+With ``--format json``, ``analyze`` and ``validate`` do not print through Rich at all:
+
+.. code-block:: python
+
+   # Not through Rich, which would wrap long lines and interpret brackets.
+   sys.stdout.write(json.dumps(result, indent=2) + "\n")
+
+The spinner of ``analyze`` goes to standard error in that case, so that standard
+output holds nothing but JSON and can be piped into another program.
 
 Sharp edges and limits
 ------------------------------------------------------------------------------------------
 
 **The presentation layer is barely tested.** ``tests/test_cli.py`` runs every
 subcommand's ``main()`` in-process and does assert on some literal text captured
-through ``capsys``: ``TestAnalyze.test_summary_output`` checks for ``"Tables: 2"``
-and ``"Entity types:"``; ``TestDeploy.test_constraint_check_summary_printed`` checks
-for ``"Constraint check:"`` and ``"checks passed"``; ``test_summary_no_emoji`` and
-``test_no_emoji_in_console_output`` check that specific emoji characters never
-appear. That is real coverage of specific strings, but nothing in the test suite
-asserts on a ``Table``'s column count, a ``Panel``'s title or border color, whether
-``Progress`` ever actually starts or removes its task, or how many times
-``Live.update()`` fires. The two claims this chapter makes with confidence, that
-"Discovered Tables" has four columns and that ``deploy.py``'s ``Live`` table only
-updates twice, are true because the source code says so, not because a test would
-fail if either changed.
+through ``capsys``, and ``tests/test_hostile_input.py`` checks that database names
+cannot control the terminal. Nothing in the test suite
+asserts on a ``Table``'s column count, a ``Panel``'s title or border color, or how
+many times ``Live.update()`` fires.
 
 **TTY detection is entirely automatic and entirely unverified by this project's own
-tests.** None of the four CLI files call ``isatty()``, set ``force_terminal``, read
-``NO_COLOR``, or pass ``markup=False`` anywhere; every ``Console()`` is constructed
-with its defaults, so whether ANSI codes get emitted at all is delegated completely
+tests.** None of the four CLI files call ``isatty()``, set ``force_terminal``, or read
+``NO_COLOR``, so whether ANSI codes get emitted at all is delegated completely
 to Rich's own detection (see `The idea underneath`_). That works, and pytest's
 ``capsys`` fixture is itself a non-terminal file object, so the whole test suite
 already runs the CLI through the "not a terminal" branch of that detection on every
@@ -317,27 +320,7 @@ run. Nothing in ``test_cli.py``, though, exercises the actual terminal branch, o
 checks what a redirected ``tdw deploy > deploy.log`` looks like once ``Live``'s
 cursor-control codes are stripped.
 
-**JSON output is not escaped against Rich's own markup, despite being documented as
-machine-readable.** ``docs/source/reference/cli.rst`` describes the ``--format``
-choice for ``analyze`` as: "``json`` is machine-readable." Two call sites produce
-that output. ``analyze.py``'s ``display_json_format``, when no ``--output`` file is
-given, calls ``console.print(json.dumps(result, indent=2))``; ``validate.py``'s
-``--format json`` branch, which has no file-output option at all, always calls
-``console.print(json.dumps(output, indent=2))``. Neither call passes
-``markup=False``, and neither string is passed through ``rich.markup.escape()``.
-Rich's own markup documentation warns that constructing markup dynamically without
-escaping "may be possible to inject tags where you don't want them," and that
-bracketed text matching its tag syntax is parsed out of the printed output rather
-than shown literally. Schema-derived string values, a table comment, a business
-rule description, a column name, that happen to contain a bracket pair could
-therefore be silently altered before they reach whatever is consuming this
-supposedly machine-readable output. ``test_json_output_to_file`` only exercises the
-safe, file-based path for ``analyze`` (plain ``json.dump`` to a file handle, no
-``console`` involved). ``TestValidate.test_dangerous_pattern_flagged`` does call
-``validate --format json``, exercising the vulnerable ``console.print`` branch, but
-it only asserts ``exit_code == 1``; it never captures or inspects the printed text,
-and no fixture anywhere in the test suite contains a bracket pair in a string value,
-so nothing would currently catch this if it happened.
+
 
 **Color choices lean on the terminal's own named palette, which is not a complete
 answer to contrast.** Every style used across the four files (``cyan``, ``magenta``,
@@ -370,8 +353,8 @@ reliably carries that information.
 **The dispatcher's own cancellation message bypasses Rich entirely.** ``cli/main.py``
 does not import Rich at all. On ``KeyboardInterrupt``, ``main()`` calls the bare
 builtin ``print("\nCancelled by user.", file=sys.stderr)`` rather than going through
-any module's ``console``. Every other message a user sees from this CLI goes through
-Rich; the one that fires when they press Ctrl-C does not.
+any module's ``console``. The help and usage texts come from ``argparse`` and do not
+use Rich either.
 
 Learn more resources
 ------------------------------------------------------------------------------------------
@@ -387,8 +370,7 @@ Official documentation
   behavior referenced in `The idea underneath`_ and `Sharp edges and limits`_.
 - `Console Markup <https://rich.readthedocs.io/en/stable/markup.html>`_: the
   ``[tag]...[/tag]`` syntax used throughout this project's ``console.print`` and
-  ``Panel`` calls, including the escaping guidance behind the JSON output finding
-  above.
+  ``Panel`` calls, including the escaping guidance behind `Names from the database`_.
 - `Tables <https://rich.readthedocs.io/en/stable/tables.html>`_: the
   ``Table``/``add_column``/``add_row`` API behind every table this project builds.
 - `Panel <https://rich.readthedocs.io/en/stable/panel.html>`_: the ``Panel`` class

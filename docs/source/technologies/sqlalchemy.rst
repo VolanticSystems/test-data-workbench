@@ -22,7 +22,7 @@ give one consistent API for reading a database's own structure back,
 whether that database is the SQLite file ``tdw demo`` builds for you or a
 production PostgreSQL instance. It is listed as a direct dependency in
 ``pyproject.toml`` (``sqlalchemy>=2.0.23``), not an optional one, and it is
-imported in exactly one file in the whole project,
+imported in exactly one file of the package,
 ``src/test_data_workbench/adaptation/schema_analyzer.py``. Once that file
 has done its job, nothing downstream needs SQLAlchemy again.
 
@@ -59,7 +59,7 @@ This project uses neither. It never opens a ``Session``, never declares a
 mapped class, and never writes a row back through SQLAlchemy at all, so
 there is no object identity to keep consistent and no pending write to
 batch. Once ``Inspector`` methods return, the result is translated straight
-into this project's own plain dataclasses, ``Table``, ``Column``, and
+into this project's own plain dataclasses, ``Table``, ``Column``, ``ForeignKey`` and
 ``Relationship`` in ``src/test_data_workbench/core/models.py``, which know
 nothing about SQLAlchemy.
 
@@ -98,19 +98,17 @@ the ORM:
 
 .. code-block:: python
 
-   engine = sa.create_engine(connection_string, pool_pre_ping=True)
+   engine = sa.create_engine(url, pool_pre_ping=True, **options)
    inspector = inspect(engine)
-
-   db_name = engine.url.database or "unknown"
-   table_names = inspector.get_table_names()
+   ...
+   table_names = inspector.get_table_names(schema=schema)
 
 There is no ``declarative_base()``, no mapped class, no ``Session``
 anywhere in this file, which is the correct choice for what it is doing:
 the ORM maps *known* Python classes onto tables declared ahead of time, and
 this project has nothing to declare ahead of time. Every ``Inspector`` call
-returns a plain dict or list of dicts, which ``_analyze_table`` and
-``_detect_relationships`` translate directly into this project's own
-dataclasses:
+returns plain lists and dicts, which ``_analyze_table`` translates directly into
+this project's own dataclasses:
 
 .. list-table::
    :header-rows: 1
@@ -118,23 +116,55 @@ dataclasses:
 
    * - Inspector call
      - What it becomes
-   * - ``inspector.get_table_names()``
+   * - ``get_table_names``
      - The starting table list.
-   * - ``inspector.get_columns(table_name)``
-     - One ``Column`` per entry: name, declared type (stringified),
-       nullability, default.
-   * - ``inspector.get_pk_constraint(table_name)``
-     - Marks the matching columns with ``ConstraintType.PRIMARY_KEY``.
-   * - ``inspector.get_foreign_keys(table_name)``
-     - Marks the matching columns with ``ConstraintType.FOREIGN_KEY``, and
-       separately feeds ``_detect_relationships``, which turns each foreign
-       key into an explicit
-       ``Relationship(from_table, to_table, from_column, to_column)``.
+   * - ``get_columns``
+     - One ``Column`` per entry: name, declared type, nullability, default, and
+       whether the database always fills it in itself.
+   * - ``get_pk_constraint``
+     - Marks the key columns with ``ConstraintType.PRIMARY_KEY``.
+   * - ``get_foreign_keys``
+     - One ``ForeignKey`` per constraint, with all its columns, in
+       ``Table.foreign_key_sets``. A ``Relationship`` for each is derived from
+       that for ordering and display.
+   * - ``get_unique_constraints``, ``get_indexes``
+     - ``Table.unique_sets``. Unique indexes count as constraints, except partial
+       ones and those on expressions.
+   * - ``get_check_constraints``
+     - Only their number, so that deploy can say that they are not taken into
+       account.
+
+From types to families
+----------------------
+
+Reflected types are objects: ``VARCHAR(50)`` comes back as a type with a
+``length``, ``NUMERIC(10, 2)`` with a ``precision`` and ``scale``, an enum with
+its list of values. ``_column_of_type`` copies those details to the ``Column``
+and records which family the type belongs to, using SQLAlchemy's own class
+hierarchy:
+
+.. code-block:: python
+
+   for kind, types in (
+       ("uuid", sa.Uuid), ("json", sa.JSON), ("boolean", sa.Boolean), ("integer", sa.Integer),
+       ("float", sa.Float), ("numeric", sa.Numeric), ("datetime", sa.DateTime), ("date", sa.Date),
+       ("time", sa.Time), ("interval", sa.Interval), ("string", sa.String), ("binary", sa.LargeBinary),
+   ):
+       if isinstance(declared, types):
+           column.kind = kind
+           return column
+   column.kind = kind_of(column)
+   return column
+
+The last lines cover types that only one database has, such as PostgreSQL's
+``INET``; those are recognized by their declared name. PostgreSQL domains and
+types that SQLAlchemy does not know are looked up in the catalog, ``pg_attribute``
+and ``pg_type``, because the inspector loses their length or name.
 
 Connection pooling and ``pool_pre_ping``
 ----------------------------------------
 
-``create_engine(connection_string, pool_pre_ping=True)`` asks SQLAlchemy to
+``pool_pre_ping=True`` asks SQLAlchemy to
 test every pooled connection with a lightweight probe immediately before
 handing it to the caller, rather than handing back whatever connection is
 next in the pool and finding out it is dead only when a real query fails on
@@ -156,43 +186,47 @@ reflect," that small cost is worth it: a connection string that is wrong
 should fail loudly and immediately, but a connection that was fine a moment
 ago and has since gone stale should not be mistaken for the same thing.
 
-Metadata-only mode: the PII heuristic still runs
+The engine and its pool live for one analysis. A ``finally`` block disposes of
+them, whether the analysis succeeded or not, so that a long-running API server
+does not collect open connections.
+
+Which queries touch your rows
 ------------------------------------------------
 
-``metadata_only=True`` (exposed as ``tdw analyze --metadata-only`` and
-``tdw deploy --metadata-only``, see :doc:`../reference/cli` and
-:doc:`../concepts/privacy`) is implemented as guards around the three call
-sites in the analyzer that issue a ``SELECT`` against table data:
-``_get_sample_values`` and ``_estimate_row_count``, both skipped inside
-``_analyze_table``, plus ``_detect_business_rules``, which returns
-immediately instead of ever reaching its own query:
+Two methods in the analyzer read table data. ``_count_rows`` counts the rows of
+each table:
 
 .. code-block:: python
 
-   query = text(f'SELECT DISTINCT "{column_name}" FROM "{table_name}" LIMIT {limit}')
-   ...
-   query = text(f'SELECT COUNT(*) FROM "{table_name}" LIMIT 1000')
+   if engine.dialect.name == "postgresql":
+       estimate = conn.execute(
+           sa.text("SELECT reltuples FROM pg_class WHERE oid = to_regclass(:name)"),
+           {"name": engine.dialect.identifier_preparer.format_table(table)},
+       ).scalar()
+       if estimate is not None and estimate > 10_000:
+           return int(estimate)
+   return conn.execute(sa.select(sa.func.count()).select_from(table)).scalar()
 
-When ``metadata_only`` is set, ``_analyze_table`` never calls either
-helper: ``sample_values`` stays an empty list and ``row_count`` is set to
-``None``, deliberately distinct from ``0``, since ``None`` means "not
-counted" and ``0`` would claim to know the table is empty.
-``_detect_business_rules`` is skipped in the same mode for the same reason:
-its rule detection samples a dataframe of up to 100 rows per table, so
-there is nothing left for it to do once row reads are off the table. This
-is not just a docstring's promise: ``tests/test_metadata_only.py`` attaches
-a SQLAlchemy ``before_cursor_execute`` event listener across every engine
-created during a run and asserts that none of the captured statements are
-``SELECT`` or ``COUNT`` statements touching the analyzed tables.
+Counting reads the whole table, so for a large table in PostgreSQL the
+database's own estimate is used instead. ``_detect_business_rules`` reads up to
+100 rows from each of the first five tables; :doc:`pandas` describes what it does
+with them.
 
-PII column flagging is different. ``_detect_pii_columns`` calls
-``classify_column_pii(column_name)`` for every column already collected,
-and that function takes a bare string and matches it against
-``PII_NAME_PATTERNS`` with a regular expression. It never receives the
-engine, the inspector, or a connection, so it has no SQL to skip in the
-first place. It runs identically whether ``metadata_only`` is ``True`` or
-``False``, which is why the flagging survives metadata-only mode intact:
-it was never something metadata-only mode needed to guard against.
+Table and column names are never pasted into SQL. They go in as ``sa.table`` and
+``sa.column`` objects, which SQLAlchemy quotes for the database at hand, or as
+bound parameters.
+
+``metadata_only=True`` (``--metadata-only`` in the CLI, see
+:doc:`../reference/cli` and :doc:`../concepts/privacy`) skips both methods.
+``row_count`` is then ``None``, deliberately distinct from ``0``, since ``None``
+means "not counted" and ``0`` would claim to know the table is empty. This is
+not just a docstring's promise: ``tests/test_metadata_only.py`` attaches a
+SQLAlchemy ``before_cursor_execute`` event listener across every engine created
+during a run and asserts that no captured ``SELECT`` touches the analyzed tables.
+
+PII column flagging still runs in that mode. ``classify_column_pii`` takes a
+column name and matches it against ``PII_NAME_PATTERNS``. It never receives a
+connection, so there is nothing to skip.
 
 Foreign keys as a dependency graph
 ----------------------------------
@@ -200,42 +234,37 @@ Foreign keys as a dependency graph
 Foreign keys discovered during reflection describe a directed graph:
 table A depends on table B if a row in A references a row in B. Generating
 data in a valid order (parents before the children that reference them) is
-a correctness property, not a nicety, and ``generator_factory.py``
-implements it twice, once in ``_sort_by_dependencies`` (used to order the
-tables that get generator code emitted for them) and once in
-``_calculate_dependency_order`` (used to order the actual generation run
-via ``RelationshipManager.dependency_order``):
+a correctness property, not a nicety. ``GeneratorFactory.sort_by_dependencies``
+is the one place that decides it. The deploy, the constraint check, the API and
+the generated ``generate.py`` all use its result:
 
 .. code-block:: python
 
-   def visit(table: str):
-       if table in visited:
-           return
-       if table in in_stack:
-           return  # Cycle detected - break it
-       in_stack.add(table)
-       for dep in deps.get(table, []):
-           visit(dep)
-       in_stack.discard(table)
-       visited.add(table)
-       order.append(table)
+   ordered, visited = [], set()
+   for start in by_name:
+       stack = [(start, iter(parents[start]))] if start not in visited else []
+       visited.add(start)
+       while stack:
+           name, remaining = stack[-1]
+           parent = next((p for p in remaining if p not in visited), None)
+           if parent is None:
+               ordered.append(by_name[name])
+               stack.pop()
+           else:
+               visited.add(parent)
+               stack.append((parent, iter(parents[parent])))
+   return ordered
 
-Both are the same depth-first topological sort, and the cycle handling is
-the interesting part: ``in_stack`` marks vertices that are currently on the
-recursion stack, the classic "grey" state in a depth-first search.
-Revisiting a vertex that is still grey means the traversal has found a back
-edge, which is exactly what a cycle in the graph looks like, and the code
-breaks it by returning immediately instead of recursing further.
+This is a depth-first topological sort. A table is added to the result when all
+its parents have been visited. The function keeps its own stack rather than
+calling itself, so a chain of thousands of tables cannot exceed Python's
+recursion limit.
 
-A self-referential foreign key, such as ``categories.parent_id ->
-categories.id`` (exercised directly in
-``tests/test_postgres_integration.py``), is the simplest possible case of
-this: it is a cycle of length one, caught by the same ``table in in_stack``
-check on the very first recursive call. The ordering layer does not treat
-it as a special case; it just drops the back edge like any other and moves
-on, leaving the actual self-reference handling (drawing a value already
-generated earlier in the same batch, in ``_self_reference_id``) to a
-different layer entirely.
+A cycle is broken at the first table reached twice, since a table that has been
+visited is not entered again. A self-referential foreign key, such as
+``categories.parent_id -> categories.id``, is the simplest case: a cycle of
+length one. The order needs no special treatment for it, and the generated code
+fills the column from earlier rows of the same table.
 
 Drivers and the DB-API layer: psycopg2
 --------------------------------------
@@ -265,58 +294,31 @@ Sharp edges and limits
 ----------------------
 
 **A genuine cycle has no correct order, and the code does not pretend
-otherwise.** The cycle-breaking in ``_sort_by_dependencies`` and
-``_calculate_dependency_order`` guarantees termination and a defined order,
-not a *correct* one. A self-referential foreign key degrades gracefully
-because there was never a meaningful "before" for a table relative to
-itself. A genuine cycle across two or more tables (A references B, B
-references A) is a different case wearing the same code path: by
-definition no topological order can put A before B and B before A at the
-same time, so whichever order the traversal happens to emit will leave one
-of those foreign keys pointing at a row that does not exist yet when its
-generator runs. This is deliberate graceful degradation, not a bug fix
-waiting to happen; real production schemas do contain self-referential and
-mutual foreign keys, and refusing to generate anything for them would be
-worse than a best-effort order. The two shapes are simply not
-distinguished from each other in the result.
+otherwise.** If A references B and B references A, no order can put each before
+the other. The sort ends with a defined order, and the table that comes first
+is generated without its parent. Its foreign key is then empty if the column
+allows that. If not, it holds a placeholder that refers to nothing, and the
+constraint check reports it.
 
-**Per-table reflection failures are swallowed, not tracked.**
-``_analyze_table`` wraps its entire body in a bare ``except Exception:
-return None``, and ``_detect_relationships`` does the same with ``except
-Exception: continue``. A table that fails to reflect (an exotic column
-type, a permissions error on one table but not others) simply disappears
-from the result, and ``analysis_metadata`` never records which table it
-was or why. The only visible symptom is ``analyzed_tables`` being lower
-than ``total_tables``, with no name attached. This is a real asymmetry
-with the rest of the pipeline: the Defensive Manager that runs the
-generator fallback ladder downstream tracks its errors rather than
-discarding them (see :doc:`../concepts/architecture`); the reflection layer
-does not offer the same visibility.
+The sort does not look at which of the keys is nullable. If A can be generated
+first because its key to B may be empty, but the sort happens to put B first, the
+data has a problem that another order would have avoided. Editing the order in
+``generate.py`` solves it.
 
-**The two topological sorts are independent copies, not one shared
-implementation.** ``_sort_by_dependencies`` and
-``_calculate_dependency_order`` reimplement the identical
-visited/in-stack depth-first search over two different input shapes. A
-correction to the cycle-handling logic in one does not automatically reach
-the other.
+**Per-table reflection failures are named, not explained.** ``_analyze_table``
+returns ``None`` for a table it cannot describe, for example because of missing
+permissions. The name goes into ``analysis_metadata["skipped_tables"]``, and the
+CLI prints it. The reason is not recorded.
 
-**Nothing calls ``.dispose()`` on the engine.** Each call to
-``analyze_production_schema`` builds its own engine with ``sa.create_engine``
-and never explicitly disposes it; only the connections opened inside
-``with engine.connect() as conn:`` blocks are closed on exit. For a
-one-shot CLI invocation this is harmless, the process exits and takes the
-engine with it, but the same analyzer is also reachable through the
-FastAPI REST API (see :doc:`../concepts/architecture`), where a long-lived
-server process could call it repeatedly and simply accumulate un-disposed
-engines and pools between calls rather than reusing or closing one.
+**Reflection runs one table after the other.** The tables are passed to
+``asyncio.gather``, but the drivers are synchronous, so nothing overlaps. A schema
+with hundreds of tables on a distant server takes the sum of all its queries. See
+:doc:`python`.
 
-**Postgres support fails late, not at install time.** Because
-``psycopg2-binary`` is an optional extra rather than a base dependency,
-installing the package without it and then pointing the analyzer at a
-``postgresql://`` URL does not fail until ``create_engine`` (or the first
-connection attempt) actually tries to load the driver, with a
-``ModuleNotFoundError`` that gives no hint that a ``pip install
-test-data-workbench[postgres]`` would have fixed it in advance.
+**Postgres support is checked when you connect, not at install time.**
+``psycopg2-binary`` is an optional extra. Without it, a ``postgresql://`` URL
+fails with a message that names the missing driver and the command that installs
+it.
 
 Learn more resources
 --------------------
@@ -333,9 +335,7 @@ Official documentation
   reflection API ``SchemaAnalyzer`` is built on.
 - `Runtime Inspection API
   <https://docs.sqlalchemy.org/en/20/core/inspection.html>`_: the
-  ``Inspector`` interface and the exact methods this project calls,
-  ``get_table_names``, ``get_columns``, ``get_pk_constraint``, and
-  ``get_foreign_keys``.
+  ``Inspector`` interface behind the methods this project calls.
 - `Connection Pooling
   <https://docs.sqlalchemy.org/en/20/core/pooling.html>`_: the pooling
   model ``create_engine`` sits on, including what ``pool_pre_ping`` does.

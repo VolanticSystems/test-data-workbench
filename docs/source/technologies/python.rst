@@ -6,9 +6,9 @@ Python is the implementation language for the whole system: the schema
 analyzer, the generator factory, the CLI, and the optional API. Every
 dependency in ``pyproject.toml``, SQLAlchemy for schema reflection, Faker for
 values, pandas for pattern detection, Jinja2 for code generation, FastAPI and
-Pydantic for the optional HTTP layer, aiofiles, PyYAML, Rich, lives in the
-same ecosystem. There is no compiled extension, no second language, and no
-separate build toolchain anywhere in the stack; a contributor who can read
+Pydantic for the optional HTTP layer, PyYAML, Rich, lives in the
+same ecosystem. The project itself has no compiled extension, no second
+language, and no separate build toolchain; a contributor who can read
 one file can read all of them. This page covers the language features the
 codebase actually leans on, not a general Python pitch.
 
@@ -37,11 +37,10 @@ or a reader could verify, not a promise the interpreter keeps.
 How it fits this project
 -------------------------
 
-Every public function and dataclass field in ``core`` and ``adaptation`` is
-type-hinted. Those annotations feed two other things directly:
-``sphinx.ext.autodoc``, configured in ``docs/source/conf.py`` and applied to
-``test_data_workbench.core.models`` and
-``test_data_workbench.adaptation.schema_analyzer`` in
+Nearly every public function and every dataclass field in ``core`` and
+``adaptation`` is type-hinted. Those annotations feed two other things directly:
+``sphinx.ext.autodoc``, configured in ``docs/source/conf.py`` and applied to the
+engine's modules in
 :doc:`../reference/api`, renders them into the API reference without a
 separate parameter-documentation step, and Pydantic's ``BaseModel`` classes
 in ``api/models.py`` build their request and response validation from
@@ -113,32 +112,28 @@ in ``core/defensive_manager.py`` is typed:
 
 ``dependencies`` is annotated ``List[str]`` with a default of ``None``, a
 value no ``List[str]`` can ever hold. A type checker running in strict mode
-would reject this outright; none runs, so it ships. ``create_scenario_template``
-in ``core/template_generator.py`` has the identical shape:
-``entities: List[str] = None``. Both work at runtime, because Python never
-looks at the annotation to begin with, and both rely on a caller either
-passing a real list or reading the docstring to know that ``None`` is
-actually the accepted default.
+would reject this outright; none runs, so it ships. It works at runtime, because
+Python never looks at the annotation to begin with.
 
 Dataclasses versus Pydantic
 ------------------------------
 
-``core/models.py`` defines the system's internal vocabulary, twelve
-``@dataclass`` types: ``Column``, ``Relationship``, ``Table``,
-``BusinessRule``, ``PIIColumn``, ``SchemaInfo``, ``GeneratorConfig``,
-``ScenarioConfig``, ``AdaptationResult``, ``ValidationResult``,
-``DemoScenario``, and ``DemoStatus``. ``core/feature_flags.py`` adds
-``FeatureFlags`` the same way, and ``core/defensive_manager.py`` adds
-``GeneratorResult`` and ``GeneratorInfo``. None of these are Pydantic
-models; Pydantic is confined to ``api/models.py``, the one file where
+``core/models.py`` defines the system's internal vocabulary as ``@dataclass``
+types: ``Column``, ``ForeignKey``, ``Relationship``, ``Table``, ``BusinessRule``,
+``PIIColumn``, ``SchemaInfo``, ``ScenarioConfig``, ``AdaptationResult``,
+``ValidationResult`` and a few more. Other modules add their own the same way,
+such as ``GeneratorSet`` in ``adaptation/generator_factory.py`` and
+``ConstraintCheckResult`` in ``adaptation/constraint_check.py``. None of these
+are Pydantic models; Pydantic is confined to ``api/models.py``, the one file where
 untrusted JSON arrives over HTTP (see :doc:`pydantic` for that side in
-detail). Internally, between the analyzer, the factory, the defensive
-manager, and the CLI, data never crosses a trust boundary, so a plain
+detail). Internally, between the analyzer, the factory and the CLI, values are
+built by the project's own code, so a plain
 ``dataclass`` is the lighter-weight choice for the same amount of type
-information.
+information. The *contents* of a field may still be untrusted: a table name is
+whatever the database says it is (see :doc:`jinja2`).
 
 Mutable defaults follow the documented dataclass idiom, ``field(default_factory=...)``,
-consistently. ``Column.constraints`` and ``Column.sample_values`` both
+consistently. ``Column.constraints`` and ``Table.unique_sets`` both
 default to an empty list this way; ``FeatureFlags.enabled_features``
 defaults to a set literal through a ``default_factory=lambda: {...}``. None
 of these use a bare mutable literal as the default value itself, which is
@@ -198,90 +193,47 @@ case on the API side, plain ``str`` fields in ``api/models.py`` where a
 worked example implies a fixed set of choices, is covered in
 :doc:`pydantic`.
 
-Async: real concurrency in one place, none in another
+Async: where it helps and where it does not
 ---------------------------------------------------------
 
-``asyncio.gather`` appears in two places in this codebase, and only one of
-them overlaps real I/O.
+The engine's main methods are ``async def``, and it is worth knowing how little
+that says by itself.
 
-``SchemaAnalyzer.analyze_production_schema`` in
-``adaptation/schema_analyzer.py`` is ``async def``. It builds one
-``_analyze_table`` coroutine per discovered table and runs them together:
+``SchemaAnalyzer.analyze_production_schema`` builds one ``_analyze_table``
+coroutine per discovered table and runs them together:
 
 .. code-block:: python
 
    tasks = [
-       self._analyze_table(engine, inspector, table_name, metadata_only)
+       self._analyze_table(engine, inspector, table_name, metadata_only, schema)
        for table_name in table_names
    ]
+
    tables = await asyncio.gather(*tasks)
 
-``_analyze_table`` is also ``async def``, and it ``await``\ s two helpers,
-``_get_sample_values`` and ``_estimate_row_count``, both declared ``async
-def`` in turn. Read their bodies and the async stops being real: both
-connect through the plain synchronous SQLAlchemy ``Engine`` created earlier
-with ``sa.create_engine(connection_string, pool_pre_ping=True)``, not
-``sqlalchemy.ext.asyncio.create_async_engine``, and both call
-``conn.execute(query)`` directly.
+That looks concurrent and is not. The coroutines use a synchronous SQLAlchemy
+``Engine``, and nothing inside them ever waits on something that lets go of the
+event loop. Each one runs from start to finish before the next begins. The
+Python documentation describes the consequence in the "Running Blocking Code"
+section of `Developing with asyncio`_: a blocking call delays every other task
+that shares the loop.
+
+There are two ways out of that, and the project uses both. When deploy writes its
+files, it hands the blocking part to a thread and awaits the result:
 
 .. code-block:: python
 
-   async def _get_sample_values(self, engine: sa.Engine, table_name: str,
-                               column_name: str, limit: int = 10) -> List:
-       """Get sample column values for pattern detection."""
-       try:
-           with engine.connect() as conn:
-               query = text(f'SELECT DISTINCT "{column_name}" FROM "{table_name}" LIMIT {limit}')
-               result = conn.execute(query)
-               return [row[0] for row in result if row[0] is not None]
-       except Exception:
-           return []
+   # A thread, because writing many files would otherwise stall the event loop.
+   await asyncio.get_running_loop().run_in_executor(None, _write_all, targets)
 
-There is no ``await`` anywhere inside that function, or inside
-``_estimate_row_count`` beside it. Both are async only by signature: marked
-``async def`` so they can be called with ``await``, but nothing in their own
-bodies ever reaches a genuine suspension point. The Python documentation is
-direct about the consequence of calling blocking code from inside a
-coroutine this way, in the "Running Blocking Code" section of `Developing
-with asyncio`_: a blocking call delays every other concurrent task sharing
-that event loop, the same way a one-second CPU-bound calculation would.
-Fanning ``_analyze_table`` calls out through ``asyncio.gather`` cannot
-overlap their database queries the way it would if those queries were
-issued through an async driver and awaited properly; each table's blocking
-work runs on the same single thread as everything else the event loop is
-doing, with no ``run_in_executor`` handoff to release it early.
+And the API, where a blocked loop would keep other callers waiting, does not run
+the analyzer on its loop at all. Its handlers are plain functions, which FastAPI
+runs in threads; each one calls ``asyncio.run(...)`` there. See :doc:`fastapi`.
 
-Contrast that with ``RapidDeployment._write_file_async`` in
-``adaptation/rapid_deployment.py``, which does get real overlap:
-
-.. code-block:: python
-
-   try:
-       import aiofiles
-       async with aiofiles.open(file_path, 'w', encoding='utf-8') as f:
-           await f.write(content)
-   except ImportError:
-       with open(file_path, 'w', encoding='utf-8') as f:
-           f.write(content)
-
-``aiofiles`` runs the actual file write on a background thread and awaits
-its completion, the same executor pattern the asyncio documentation
-recommends for blocking calls, so ``await f.write(content)`` is a real
-suspension point. ``_write_output_files`` fans several of these out through
-``await asyncio.gather(*write_tasks, return_exceptions=True)``, and because
-each write genuinely yields control while its thread finishes, the writes
-do overlap. (The ``except ImportError`` fallback would itself be another
-async-only-by-signature call if it ever ran; it should not, since
-``aiofiles>=23.2.1`` is a pinned dependency.)
-
-Either way, what ``asyncio`` buys here is concurrency for I/O-bound work
-sharing one event loop and one thread, never parallelism across CPU cores;
-Python's own GIL rules that out for ordinary async code regardless of how
-many tasks ``gather`` schedules. The CLI is the synchronous/async boundary
-in both directions: ``cli/analyze.py``, ``cli/deploy.py``, and
-``cli/demo.py`` each call into this async code with a single
-``asyncio.run(...)``, so the rest of the CLI, argument parsing, Rich output,
-file saving, stays ordinary synchronous Python.
+The CLI has nothing else to do while it waits. ``cli/analyze.py``,
+``cli/deploy.py``, and ``cli/demo.py`` call into the engine with
+``asyncio.run(...)``, and the rest of the CLI, argument parsing, Rich output,
+file saving, is ordinary synchronous Python.
 
 The standard library first
 ------------------------------
@@ -290,14 +242,14 @@ The CLI entry point, ``cli/main.py``, is built on ``argparse`` from the
 standard library. ``typer`` is not a dependency of this project; every
 subcommand is registered by hand through ``argparse.ArgumentParser.add_subparsers``,
 one ``add_subparser(subparsers)`` function per module
-(``analyze``, ``deploy``, ``validate``, ``team``, ``demo``), each returning
+(``analyze``, ``deploy``, ``validate``, ``demo``), each returning
 the ``argparse.ArgumentParser`` it configured:
 
 .. code-block:: python
 
    def build_parser() -> argparse.ArgumentParser:
        # Imported lazily so that `tdw --version` stays fast and side-effect free.
-       from . import analyze, deploy, demo, team, validate
+       from . import analyze, deploy, demo, validate
 
        parser = argparse.ArgumentParser(
            prog=PROG_NAME,
@@ -312,11 +264,13 @@ the ``argparse.ArgumentParser`` it configured:
 Each subcommand module wires its own arguments the same way;
 ``cli/analyze.py`` is representative, adding a positional ``connection``, a
 ``--format`` choice among ``table``/``json``/``summary``, an ``--output``
-path, and a ``--metadata-only`` flag, then binding the subcommand to a
+path, a ``--metadata-only`` flag and a ``--schema`` name, then binding the
+subcommand to a
 handler with ``parser.set_defaults(func=_run)``. Subcommand modules are
-imported inside ``build_parser()`` rather than at module load time, so that
-``tdw --version`` stays fast and does not pay the import cost, and pull in
-the dependencies, of every subcommand it is not running. Rich (see
+imported inside ``build_parser()`` rather than at module load time. That keeps
+importing ``cli/main.py`` cheap, but not running it: ``build_parser()`` imports
+all four modules, also for ``tdw --version``, so the comment in the code
+promises more than it delivers. Rich (see
 :doc:`rich`) sits on top of this for output, tables, panels, and progress
 spinners, but it plays no part in defining or parsing arguments; that is
 ``argparse`` end to end. It mirrors the project's broader dependency
@@ -335,8 +289,7 @@ Nothing in this codebase's own source actually requires 3.10. Two syntax
 features shipped in that release: the ``match``/``case`` statement (PEP
 634) and the ``X | Y`` union syntax in annotations (PEP 604). Neither
 appears anywhere under ``src/``; there is no ``match`` statement in the
-project, and every union type is written the older way, ``Optional[int]``,
-``Union[str, int]``. Nothing else in 3.10 changes what syntax is legal
+project, and every union type is written the older way, ``Optional[int]``. Nothing else in 3.10 changes what syntax is legal
 either; the release's other headline items, better ``SyntaxError`` and
 ``NameError`` messages ("did you forget parentheses around the
 comprehension target?", "did you mean: ..."), and parenthesized ``with``
@@ -356,9 +309,8 @@ pyright, or ruff step in ``.github/workflows/ci.yml``, and no
 things that ever read these annotations are ``sphinx.ext.autodoc``, for
 documentation, and Pydantic, at the one boundary described above. Everywhere
 else, "the code is type-hinted" describes intent and readability, not a
-verified property; `register_generator`'s ``dependencies: List[str] = None``
-and `create_scenario_template`'s ``entities: List[str] = None`` are both
-live examples of an annotation and its own default disagreeing, in code
+verified property; ``register_generator``'s ``dependencies: List[str] = None``
+is a live example of an annotation and its own default disagreeing, in code
 that ships and runs correctly regardless.
 
 Closed vocabularies are only sometimes closed. ``EntityType`` and
@@ -381,46 +333,19 @@ Several fields are typed ``Dict[str, Any]`` and stop there:
 confirms the outer container and says nothing about what is inside it; a
 reader has to go find where each one is populated to know its actual shape.
 
-Broad ``except Exception`` handlers are the project's error-handling
-strategy in both ``adaptation/schema_analyzer.py`` and
-``core/defensive_manager.py``, and in the latter it is the stated design,
-not an oversight; the module docstring calls it "defensive generator
-management with automatic fallbacks and error isolation." The cost of that
-choice is real: a genuine bug and an expected failure both get caught by
-the same ``except Exception:`` and degrade the same way, whether that is
-``_analyze_table`` returning ``None`` for a table, ``_get_sample_values``
-returning an empty list, or ``analyze_production_schema``'s own top-level
-handler replacing the whole result with an empty, ``database_name="error_fallback"``
-``SchemaInfo``. The reason survives as text in ``analysis_metadata``, and
-``discovery_problem()`` turns it into an error for the CLI and the API, but the
-type of the failure is not distinguishable from the outside.
+Broad ``except Exception`` handlers are common in this project, because one
+table that causes trouble must not stop the others. The cost is real: a bug in
+the tool and an expected failure get caught by the same line. What keeps that
+acceptable is that the result is reported. A table that cannot be read is named,
+a generator that raises is listed with its message, and a failed connection
+becomes an error with an exit code. The exceptions are the row count and the
+pattern sampling, which are left out without a message when they fail.
 
-One specific method inside that same fallback machinery does not do what
-its name promises. ``DefensiveGeneratorManager._with_timeout`` takes a
-``timeout_seconds: int = 30`` parameter, and ``generate_safely`` calls it
-with ``timeout_seconds=30``, but the body is:
-
-.. code-block:: python
-
-   def _with_timeout(self, func: Callable, timeout_seconds: int = 30) -> Any:
-       """Execute function with timeout protection."""
-       # Simple timeout implementation - in production would use more sophisticated approach
-       try:
-           return func()
-       except Exception as e:
-           # For now, just re-raise - timeout handling would be added here
-           raise e
-
-There is no timer, thread, or signal anywhere in it; ``timeout_seconds`` is
-accepted and never read. The comments are honest about this being a stub,
-but a caller reading only the signature would reasonably expect a hung
-generator to be cut off at thirty seconds. It will not be.
-
-And as covered above, the ``asyncio.gather`` fan-out in
-``analyze_production_schema`` does not overlap the per-table database work
-it schedules; the helpers it awaits never yield control themselves, so the
-concurrency is present in the code's shape without being present in its
-behavior.
+One method in ``core/defensive_manager.py`` does not do what its name promises.
+``DefensiveGeneratorManager._with_timeout`` takes a ``timeout_seconds``
+parameter, but contains no timer, thread, or signal; it calls the function and
+waits. A hung generator would not be cut off after thirty seconds. The comments in
+the method say so, and nothing in the pipeline uses the class.
 
 Learn more resources
 -----------------------
@@ -443,11 +368,10 @@ Learn more resources
 - `argparse <https://docs.python.org/3/library/argparse.html>`_: the module
   ``cli/main.py`` is built on.
 - `asyncio - Coroutines and Tasks <https://docs.python.org/3/library/asyncio-task.html>`_:
-  documents ``asyncio.gather``, used in both ``schema_analyzer.py`` and
-  ``rapid_deployment.py``.
+  documents ``asyncio.gather``, used in ``schema_analyzer.py``.
 - `Developing with asyncio`_: the "Running Blocking Code" section documents
-  exactly the pitfall ``_get_sample_values`` and ``_estimate_row_count`` run
-  into, and the ``run_in_executor`` escape hatch they do not use.
+  the pitfall described above, and the ``run_in_executor`` call that
+  ``rapid_deployment.py`` uses to avoid it.
 - `PEP 604 <https://peps.python.org/pep-0604/>`_: the ``X | Y`` union
   syntax that shipped in 3.10 and that this codebase does not use anywhere.
 - `PEP 634 <https://peps.python.org/pep-0634/>`_: the ``match``/``case``

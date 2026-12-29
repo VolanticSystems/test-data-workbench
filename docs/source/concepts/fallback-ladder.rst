@@ -3,66 +3,90 @@ The Fallback Ladder
 ===================
 
 The fallback ladder is the mechanism behind the "degrade, never fail" principle
-in :doc:`design-principles`. It is a fixed sequence of generation strategies,
-ordered from most domain-aware to most reliable, that every column descends
-until one of them produces a value.
+in :doc:`design-principles`. It is the order in which the tool decides what to
+put in a column, from the most informed choice to the plainest.
 
-The four levels
-===============
+The steps
+=========
 
 .. list-table::
    :header-rows: 1
-   :widths: 15 45 40
+   :widths: 18 47 35
 
-   * - Level
-     - Strategy
+   * - Step
+     - What the column gets
      - Used when
-   * - Specialized
-     - Entity-aware generation with domain logic: unique emails for users,
-       plausible price ranges for products, valid status values for orders.
-     - The table's entity type was recognized with confidence.
-   * - Generic
-     - Column-name and type patterns: a ``name`` column gets a name, an
-       ``email`` column gets an email, a ``created_at`` column gets a datetime.
-     - The entity type is unrecognized but columns are still legible.
-   * - Simple
-     - Generation from the column's declared type alone: a string for text, an
-       integer for integer, a float for numeric.
-     - Neither entity nor column patterns matched.
-   * - Minimal
-     - A type-valid placeholder that is guaranteed to construct.
-     - Everything above declined or raised.
+   * - Meaning
+     - A value suited to the column's name: an email address for ``email``, a
+       first name for ``first_name``, 1 to 5 for ``rating``, a date for
+       ``created_at`` even if the column is declared as text.
+     - The name matches a known word, and the declared type can hold the value.
+   * - Declared type
+     - A plain value of that type: text of at most the declared length, an
+       integer, a number within the declared precision, a date.
+     - The type is known and the name says nothing.
+   * - Placeholder
+     - ``None`` if the column allows it, otherwise a single word of text.
+     - The type is not one the tool knows.
 
-Each level is strictly less clever and strictly more reliable than the one
-above it. Descending the ladder trades fidelity for certainty, one rung at a
-time.
+The declared type always decides what is valid. The name only decides what is
+plausible within that, so an integer column called ``email_count`` gets integers.
+A column with a fixed list of allowed values gets one of those, whatever its
+name.
 
-Why a ladder and not a switch
-=============================
+The steps are taken when the code is written, not when it runs. The generated
+generator contains only the outcome, one expression per column:
 
-A naive design would pick one strategy per table and fail if it did not apply.
-The ladder instead guarantees a floor: there is always a level that succeeds,
-because the bottom rung asks almost nothing of the schema. This is what lets the
-tool promise that an unfamiliar or malformed schema yields *some* usable output
-rather than an error.
+.. code-block:: python
 
-Failure isolation
-=================
+   row = {
+       'id': number,
+       'username': self.fake.user_name(),
+       'email': self.fake.email(),
+       'first_name': self.fake.first_name(),
+       'last_name': self.fake.last_name(),
+       'created_at': self._datetime().isoformat(sep=' '),
+   }
 
-The ladder operates per generator, and generators are isolated from one another
-by the Defensive Manager (see :doc:`architecture`). If the specialized strategy
-for one table raises an exception, that table drops to the next rung; it does
-not abort the run or affect any other table. Errors are recorded rather than
-silently discarded, so a degraded run is visible, not hidden.
+To correct a wrong guess, change that expression.
 
-The observability lesson
-========================
+The entity type of the table plays no part in this. It sets the row counts in
+the scenarios and appears in reports.
 
-Graceful degradation has a failure mode of its own: if a fallback masks a bug
-in the level above it, the system keeps working while quietly doing the wrong
-thing. This is not hypothetical for this codebase. An earlier defect caused the
-specialized level to be skipped entirely; because the fallback levels caught
-every case, the output still looked fine and the bug went unnoticed. The lesson,
-now encoded in the test suite, is that a fallback ladder must be paired with
-observability into which rung actually ran. Degradation you cannot see is
-indistinguishable from failure you have not noticed yet.
+When a whole generator does not compile
+=======================================
+
+As a safeguard, the code of every table is compiled before it is written. If
+that ever fails, the table gets a simplified generator that looks at types alone
+and leaves out the foreign keys, and deploy says so. No schema is known to cause
+this.
+
+Degradation you can see
+=======================
+
+Graceful degradation has a failure mode of its own: if a fallback masks a bug in
+the step above it, the system keeps working while quietly doing the wrong thing.
+This is not hypothetical for this codebase. An earlier defect caused a whole
+level to be skipped; because the levels below caught every case, the output
+looked fine and the bug went unnoticed.
+
+So deploy reports what it could not do well. Under *Notes* it names columns
+whose type it has no specific support for, tables that refer to a table that was
+not analyzed, and tables with ``CHECK`` constraints. Under *Needs attention* it
+lists what the constraint check found, including any table whose generator
+produced no rows, with the reason:
+
+.. code-block:: text
+
+   Constraint check: 0 checks passed, 1 failed
+
+   Needs attention:
+     - flags: no rows could be generated (flags: no unused values left for
+       [('value',)] after 2 rows)
+
+What the ladder is not for
+==========================
+
+It covers schemas that can be read but are not fully understood. A database that
+cannot be read at all is an error, not a reason to make something up: ``tdw``
+says why, exits with a failure code and writes nothing.
