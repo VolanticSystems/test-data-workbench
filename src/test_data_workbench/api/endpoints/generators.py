@@ -22,6 +22,7 @@ from test_data_workbench.adaptation.config_builder import ConfigurationBuilder, 
 from test_data_workbench.adaptation.constraint_check import check_constraints, run_generators
 from test_data_workbench.adaptation.generator_factory import GeneratorFactory
 from test_data_workbench.core.models import SchemaInfo, Table
+from test_data_workbench.core.values import kind_of
 from test_data_workbench.core.template_generator import TeamTemplateGenerator
 
 router = APIRouter()
@@ -108,8 +109,8 @@ def generate_test_data(request: DataGenerationRequest):
                    f"rows and {MAX_VALUES} values per request. Use tdw deploy for larger volumes.")
 
     code = GeneratorFactory().create_generators_from_schema(schema).generators
-    dataset, failures = run_generators(schema, code, counts, seed=request.seed)
-    errors = [f"{table}: {reason}" for table, reason in failures.items()]
+    dataset, failures, short = run_generators(schema, code, counts, seed=request.seed)
+    errors = [f"{table}: {reason}" for table, reason in {**failures, **short}.items()]
 
     results: Dict[str, bool] = {}
     if request.validate_output:
@@ -196,7 +197,18 @@ def _as_sql(table: Table, rows: List[Dict[str, Any]], postgresql: bool, schema: 
         f"{override}VALUES ({', '.join(_sql_value(v, postgresql) for v in row.values())});\n"
         if row else f"INSERT INTO {target} DEFAULT VALUES;\n"
         for row in rows
-    )
+    ) + _continue_numbering(table, target, rows, postgresql)
+
+
+def _continue_numbering(table: Table, target: str, rows: List[Dict[str, Any]], postgresql: bool) -> str:
+    """Move PostgreSQL's own numbering past the rows, so that the next insert does not collide."""
+    references = {name for key in table.foreign_key_sets for name in key.columns}
+    for column in table.primary_keys:
+        if postgresql and rows and kind_of(column) == "integer" and column.name not in references:
+            last = max(row[column.name] for row in rows)
+            return (f"SELECT setval(pg_get_serial_sequence({_sql_value(target, True)}, "
+                    f"{_sql_value(column.name, True)}), {last});\n")
+    return ""
 
 
 def _as_text(value: Any, postgresql: bool) -> Any:

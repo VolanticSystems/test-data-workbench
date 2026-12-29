@@ -98,7 +98,7 @@ passed``, and below it what is wrong, by table and column.
 judge are not checked. Deploy names the tables that have ``CHECK`` constraints.
 
 The check reports; it does not block. A deploy with violations still writes its
-files, lists every problem, and exits with code 2.
+files, lists every problem, and exits with code 3.
 
 Template Generator and Config Builder
 -------------------------------------

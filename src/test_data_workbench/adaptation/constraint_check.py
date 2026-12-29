@@ -5,6 +5,7 @@ columns, foreign keys, text lengths, allowed values and basic types. Not
 checked: CHECK constraints, triggers and anything else only the database knows.
 """
 
+import warnings
 import zlib
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Set, Tuple
@@ -130,13 +131,15 @@ def run_generators(
     generated_code: Dict[str, str],
     counts: Dict[str, int],
     seed: Optional[int] = None,
-) -> Tuple[Dataset, Dict[str, str]]:
+) -> Tuple[Dataset, Dict[str, str], Dict[str, str]]:
     """Run generators for the tables in ``counts``, parents first, in memory.
 
-    Returns the rows, and for each table that produced none, the reason.
+    Returns the rows, the reason for each table that has none, and the reason
+    for each table that has fewer than asked for.
     """
     dataset: Dataset = {}
     errors: Dict[str, str] = {}
+    short: Dict[str, str] = {}
     reference_data: Dataset = {}
 
     for table in GeneratorFactory.sort_by_dependencies(schema.tables, schema.relationships):
@@ -156,13 +159,23 @@ def run_generators(
             generator = next(
                 value for name, value in namespace.items()
                 if isinstance(value, type) and name.endswith("Generator"))
-            rows = generator(reference_data=reference_data, seed=seed_for(seed, table.name)).generate(counts[table.name])
+            with warnings.catch_warnings():
+                # Generated code warns when it runs out of values; the counts show it too.
+                warnings.simplefilter("ignore")
+                rows = generator(reference_data=reference_data, seed=seed_for(seed, table.name)).generate(
+                    counts[table.name])
         except Exception as error:
             errors[table.name] = str(error) or type(error).__name__
             continue
+        if len(rows) < counts[table.name]:
+            reason = f"only {len(rows)} of {counts[table.name]} rows fit its unique keys and references"
+            if not rows:
+                errors[table.name] = reason
+                continue
+            short[table.name] = reason
         dataset[table.name] = rows
         reference_data[table.name] = rows
-    return dataset, errors
+    return dataset, errors, short
 
 
 def required_parents(table: Table, schema: SchemaInfo) -> List[str]:

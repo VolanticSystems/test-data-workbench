@@ -162,8 +162,12 @@ path on another machine, because opening one would make the server log in there:
    @classmethod
    def refuse_network_files(cls, value: SecretStr) -> SecretStr:
        """A SQLite path on another machine would make this one log in there."""
-       scheme, _, path = value.get_secret_value().partition(":///")
-       if scheme.startswith("sqlite") and path.replace("\\", "/").startswith("//"):
+       try:
+           url = make_url(value.get_secret_value())
+       except Exception:
+           return value  # Reported when connecting, without repeating the value.
+       path = unquote(url.database or "").replace("\\", "/")
+       if url.get_backend_name() == "sqlite" and path.startswith(("//", "/??/")):
            raise ValueError("SQLite files on network paths are not supported")
        return value
 

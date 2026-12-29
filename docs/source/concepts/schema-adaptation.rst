@@ -113,8 +113,10 @@ A few limits are worth stating so they are not mistaken for bugs:
   deploy names the column.
 - **Small unique ranges.** A unique column runs out when its type has fewer
   values than you ask for rows. The scenarios allow for that, but a count you
-  raise yourself may not. The generator then stops with an error that names the
-  columns.
+  raise yourself may not. The generator then returns the rows it has, with a
+  warning that names the columns, and ``generate.py`` exits with 1.
+- **Unique values the database computes**, and PostgreSQL's ``NULLS NOT
+  DISTINCT``, are named in the notes and not followed.
 - **Cycles of required references** cannot be filled. None of the tables in the
   cycle can have the first row.
 - **Rows already there.** Keys count from 1, so the data is meant for empty

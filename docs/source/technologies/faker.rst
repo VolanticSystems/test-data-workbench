@@ -234,7 +234,7 @@ regard to case, because a database may treat them as equal:
            self._seen.update(keys)
            break
    else:
-       raise ValueError(f"no unused values left for {UNIQUE} after {self._count} rows")
+       raise LookupError(f"no unused values left for {UNIQUE}")
 
 This works for keys of several columns, which Faker's own ``.unique`` proxy
 cannot express. The proxy guards one method at a time, and is used only in the
@@ -266,7 +266,7 @@ Pin the version of Faker where you depend on exact values.
 fill many rows. The scenarios are capped accordingly, and a unique column whose
 name would mean a short list of choices gets free text instead. Asked for more
 rows than there are values, the generator gives up after 1,000 attempts at one
-row and says which columns are the problem.
+row, returns the rows it has, and warns which columns are the problem.
 
 **Never for secrets.** Faker sits on a Mersenne Twister PRNG (see `The idea
 underneath`_), the same generator Python's own documentation calls

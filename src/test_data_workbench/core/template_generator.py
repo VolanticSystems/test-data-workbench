@@ -173,6 +173,7 @@ import csv
 import importlib
 import json
 import sys
+import warnings
 import zlib
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -198,7 +199,7 @@ SCHEMA = {{ schema }}
 
 
 def generate(counts, seed=None):
-    """Return ({table: rows}, {table: reason it has none}) for the tables in counts."""
+    """Return ({table: rows}, {table: reason it has none, or too few}) for the tables in counts."""
     data, reference, problems = {}, {}, {}
     for table, module, class_name in ORDER:
         count = counts.get(table, 0)
@@ -212,10 +213,14 @@ def generate(counts, seed=None):
         own_seed = None if seed is None else zlib.crc32(f"{seed}:{table}".encode("utf-8"))
         try:
             generator = getattr(importlib.import_module(f"generators.{module}"), class_name)
-            data[table] = generator(reference_data=reference, seed=own_seed).generate(count)
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                data[table] = generator(reference_data=reference, seed=own_seed).generate(count)
         except Exception as error:
             problems[table] = f"{type(error).__name__}: {error}"
             continue
+        if len(data[table]) < count:
+            problems[table] = "; ".join(str(w.message) for w in caught) or f"made only {len(data[table])} rows"
         reference[table] = data[table]
     return data, problems
 
@@ -253,7 +258,7 @@ def quote(name):
 
 
 def write(path, table, rows, file_format):
-    with open(path.with_suffix(f".{file_format}"), "w", encoding="utf-8", newline="") as file:
+    with open(path, "w", encoding="utf-8", newline="") as file:
         if file_format == "json":
             json.dump(rows, file, indent=2, default=as_text)
         elif file_format == "csv":
@@ -288,7 +293,13 @@ def main():
     scenario = HERE / "scenarios" / f"{args.scenario}.yaml"
     if not scenario.is_file():
         parser.error(f"no such scenario: {scenario}")
-    counts = yaml.safe_load(scenario.read_text(encoding="utf-8"))["entities"]
+    try:
+        content = yaml.safe_load(scenario.read_text(encoding="utf-8"))
+    except yaml.YAMLError as error:
+        parser.error(f"{scenario.name} is not valid YAML: {error}")
+    counts = content.get("entities") if isinstance(content, dict) else None
+    if not isinstance(counts, dict):
+        parser.error(f"{scenario.name} needs an 'entities' section that gives a number for each table")
     known = {table for table, _, _ in ORDER}
     for table, count in counts.items():
         if table not in known:
@@ -300,14 +311,16 @@ def main():
     output = args.output or HERE / "data" / args.format
     output.mkdir(parents=True, exist_ok=True)
     # Numbered, so that loading the files in name order loads parents first.
-    position = 0
-    for table, module, _ in ORDER:
-        if table in data:
-            position += 1
-            write(output / f"{position:03d}_{module}", table, data[table], args.format)
+    digits = max(3, len(str(len(ORDER))))
+    for position, (table, module, _) in enumerate(ORDER, 1):
+        path = output / f"{position:0{digits}d}_{module}.{args.format}"
+        if data.get(table):
+            write(path, table, data[table], args.format)
+        else:
+            path.unlink(missing_ok=True)  # From an earlier run.
     print(f"{sum(len(rows) for rows in data.values())} rows for {len(data)} tables in {output}")
     for table, reason in problems.items():
-        print(f"No rows for {table!a}: {reason}", file=sys.stderr)
+        print(f"Problem with {table!a}: {reason}", file=sys.stderr)
     return 1 if problems else 0
 
 

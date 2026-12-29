@@ -145,8 +145,8 @@ class TestReferences:
     def test_running_out_of_parents_is_explained(self):
         table = Table("profiles", [Column("user_id", "integer", constraints=PK, nullable=False)],
                       foreign_key_sets=[ForeignKey(["user_id"], "users", ["id"])])
-        with pytest.raises(ValueError, match="one row of users per row"):
-            generator_for(table, reference_data={"users": [1, 2]}).generate(3)
+        with pytest.warns(UserWarning, match="one row of users per row"):
+            assert len(generator_for(table, reference_data={"users": [1, 2]}).generate(3)) == 2
 
     def test_later_batches_continue(self):
         table = Table("t", [Column("id", "integer", constraints=PK), Column("code", "char(1)", nullable=False)],
@@ -162,7 +162,7 @@ class TestRepeatability:
     def test_same_seed_same_rows_on_any_day(self, demo_schema, monkeypatch):
         code = GeneratorFactory().create_generators_from_schema(demo_schema).generators
         counts = {t.name: 50 for t in demo_schema.tables}
-        first, _ = run_generators(demo_schema, code, counts, seed=5)
+        first, _, _ = run_generators(demo_schema, code, counts, seed=5)
         import time
         now = time.time()
         monkeypatch.setattr(time, "time", lambda: now + 400 * 86400)

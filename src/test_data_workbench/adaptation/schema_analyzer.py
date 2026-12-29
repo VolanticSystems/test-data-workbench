@@ -97,8 +97,14 @@ def _match_case(tables: List[Table]) -> None:
             target = by_name.get(key.to_table.lower())
             if target:
                 key.to_table = target.name
+                if not key.to_columns:
+                    key.to_columns = [column.name for column in target.primary_keys]
                 columns = {column.name.lower(): column.name for column in target.columns}
                 key.to_columns = [columns.get(name.lower(), name) for name in key.to_columns]
+        broken = [key for key in table.foreign_key_sets if len(key.columns) != len(key.to_columns)]
+        for key in broken:
+            table.foreign_key_sets.remove(key)
+            table.notes.append(f"the reference from {', '.join(key.columns)} to {key.to_table} cannot be followed")
 
 
 def _column_of_type(name: str, declared) -> Column:
@@ -165,7 +171,7 @@ def _describe_error(error: Exception, connection_string: str = "") -> str:
             isinstance(error, ValueError) and "int()" in str(error)):
         return _BAD_URL
     if isinstance(error, ModuleNotFoundError):
-        hint = ' Install it with: pip install "test-data-workbench[postgres]"' if error.name == "psycopg2" else ""
+        hint = ' Install it with: pip install "test-data-workbench[postgres]"' if error.name in ("psycopg2", "psycopg") else ""
         return f"The database driver '{error.name}' is not installed.{hint}"
     if isinstance(error, sa.exc.NoSuchModuleError):
         return f"Unknown database type '{connection_string.split(':', 1)[0]}'."
@@ -234,6 +240,9 @@ class SchemaAnalyzer:
         engine = None
         try:
             url = sa.engine.make_url(connection_string)
+            if url.drivername == "postgresql":
+                # SQLAlchemy 2.1 changed which driver this means; we install psycopg2.
+                url = url.set(drivername="postgresql+psycopg2")
             _require_sqlite_file(url)
             options = {}
             if timeout and url.get_backend_name() == "postgresql":
@@ -329,10 +338,17 @@ class SchemaAnalyzer:
                     else f"{key['referred_schema']}.{key['referred_table']}",
                     list(key["referred_columns"]))
                 for key in inspector.get_foreign_keys(table_name, schema=schema)
-                if key["constrained_columns"] and key["referred_columns"]
+                if key["constrained_columns"]
             ]
             unique_sets = [list(u["column_names"]) for u in inspector.get_unique_constraints(table_name, schema=schema)]
             notes = []
+            for unique in [*inspector.get_unique_constraints(table_name, schema=schema),
+                           *(inspector.get_indexes(table_name, schema=schema)
+                             if engine.dialect.name == "postgresql" else [])]:
+                if (unique.get("dialect_options") or {}).get("postgresql_nulls_not_distinct"):
+                    note = f"{unique['name']} allows only one null, which is not taken into account"
+                    if note not in notes:
+                        notes.append(note)
             for names, expression in self._unique_indexes(engine, inspector, table_name, schema):
                 if names is None:
                     notes.append(f"the unique index on {expression} is not taken into account")

@@ -1,7 +1,11 @@
 """Request and response models for the API."""
 
+from urllib.parse import unquote
+
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from typing import Annotated, Any, Dict, List, Literal, Optional
+
+from sqlalchemy.engine import make_url
 
 
 class RequestModel(BaseModel):
@@ -26,8 +30,12 @@ class DatabaseConnection(RequestModel):
     @classmethod
     def refuse_network_files(cls, value: SecretStr) -> SecretStr:
         """A SQLite path on another machine would make this one log in there."""
-        scheme, _, path = value.get_secret_value().partition(":///")
-        if scheme.startswith("sqlite") and path.replace("\\", "/").startswith("//"):
+        try:
+            url = make_url(value.get_secret_value())
+        except Exception:
+            return value  # Reported when connecting, without repeating the value.
+        path = unquote(url.database or "").replace("\\", "/")
+        if url.get_backend_name() == "sqlite" and path.startswith(("//", "/??/")):
             raise ValueError("SQLite files on network paths are not supported")
         return value
 

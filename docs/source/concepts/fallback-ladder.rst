@@ -85,7 +85,7 @@ tables that each require a row of the other give:
      - a: no rows could be generated (needs rows of b first)
      - b: no rows could be generated (needs rows of a first)
 
-Deploy then exits with code 2: the files are written, and some rows would be
+Deploy then exits with code 3: the files are written, and some rows would be
 refused.
 
 What the ladder is not for

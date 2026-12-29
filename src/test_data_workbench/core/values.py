@@ -100,7 +100,8 @@ def value_count(column: Column) -> Optional[int]:
         if choices:
             return choices.group(1).count(",") + 1
         for call, count in (("country_code", 190), ("currency_code", 150), ("language_code", 60),
-                            ("state_abbr", 50), ("country()", 190), ("state()", 50), ("color_name", 130)):
+                            ("state_abbr", 50), ("first_name", 650), ("last_name", 950), ("job()", 600),
+                            ("self._date(", 1800), ("country()", 190), ("state()", 50), ("color_name", 130)):
             if call in expression:
                 return count
         limit = length_of(column)

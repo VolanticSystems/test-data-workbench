@@ -7,7 +7,7 @@ or column name from becoming code.
 
 import heapq
 from dataclasses import dataclass, field, replace
-from typing import Dict, List, Optional
+from typing import AbstractSet, Dict, List, Optional
 
 from jinja2 import Template
 
@@ -33,7 +33,8 @@ class GeneratorSet:
 _GENERATOR = Template('''\
 {% if uses_json %}import json
 {% endif %}import random
-{% if uses_dates %}from datetime import {{ date_imports }}
+{% if can_run_out %}import warnings
+{% endif %}{% if uses_dates %}from datetime import {{ date_imports }}
 {% endif %}from typing import Any, Dict, List, Optional
 
 from faker import Faker
@@ -73,6 +74,10 @@ class {{ class_name }}Generator:
 {%- if unique %}
         self._seen = set()
 {%- endif %}
+{%- if optional %}
+        self._full = True
+        self._patience = 300
+{%- endif %}
 {%- if uses_unused %}
         self._unused = {}
 {%- endif %}
@@ -82,14 +87,32 @@ class {{ class_name }}Generator:
 {%- if self_refs %}
         self._rows = []
 {%- endif %}
+{%- if uses_groups %}
+        self._groups = {}
+{%- endif %}
 
     def generate(self, count: int = 1) -> List[Dict[str, Any]]:
-        """Return the given number of new rows."""
-        return [self._next_row() for _ in range(count)]
+        """Return the given number of new rows, or fewer, with a warning, if unique values run out."""
+        rows = []
+        for _ in range(count):
+{%- if can_run_out %}
+            try:
+                rows.append(self._next_row())
+            except LookupError as reason:
+                warnings.warn(f"{TABLE}: made {len(rows)} of {count} rows: {reason}", stacklevel=2)
+                break
+{%- else %}
+            rows.append(self._next_row())
+{%- endif %}
+        return rows
 
     def _next_row(self) -> Dict[str, Any]:
 {%- if unique or uses_matching %}
-        for _ in range(1000):
+        for attempt in range(1000):
+{%- if optional %}
+            # When values run out, leave optional references empty.
+            self._full = attempt < self._patience
+{%- endif %}
             row = self._row(self._count + 1)
 {%- if uses_matching %}
             if row is None:
@@ -100,12 +123,16 @@ class {{ class_name }}Generator:
             keys = [key for key in keys if None not in key[1]]
             if not any(key in self._seen for key in keys):
                 self._seen.update(keys)
+{%- if optional %}
+                if not self._full:
+                    self._patience = max(2, self._patience // 2)
+{%- endif %}
                 break
 {%- else %}
             break
 {%- endif %}
         else:
-            raise ValueError(f"no {{ "unused values left for " if unique else "" }}{% if unique %}{UNIQUE}{% else %}rows of the referenced tables fit together{% endif %} after {self._count} rows")
+            raise LookupError(f"no {{ "unused values left for " if unique else "" }}{% if unique %}{UNIQUE}{% else %}rows of the referenced tables fit together{% endif %}")
 {%- else %}
         row = self._row(self._count + 1)
 {%- endif %}
@@ -113,11 +140,14 @@ class {{ class_name }}Generator:
 {%- if self_refs %}
         self._rows.append(row)
 {%- endif %}
+{%- for ref in self_refs if ref.shared %}
+        self._groups.setdefault(({% for c in ref.shared %}{{ c.target }}, {% endfor %}{% for c in ref.shared %}row[{{ c.target }}], {% endfor %}), []).append(row)
+{%- endfor %}
         return row
 
     def _row(self, number: int) -> {% if uses_matching %}Optional[Dict[str, Any]]{% else %}Dict[str, Any]{% endif %}:
 {%- for ref in parents %}
-        {{ ref.variable }} = self.{{ ref.method }}({{ ref.table }}, {{ ref.column }}{% if ref.matching %}, {{ ref.matching }}{% endif %})
+        {{ ref.variable }} = {% if optional and not ref.required %}self._full and {% endif %}self.{{ ref.method }}({{ ref.table }}, {{ ref.column }}{% if ref.method == '_unused_parent' %}, {{ ref.required }}{% endif %}{% if ref.matching %}, {{ ref.matching }}{% endif %})
 {%- if ref.matching and ref.required %}
         if {{ ref.variable }} is None and self.reference_data.get({{ ref.table }}):
             return None  # Nothing fits the values chosen above; try others.
@@ -131,12 +161,12 @@ class {{ class_name }}Generator:
 {%- for ref in self_refs %}
         # Refers to this same table: use an earlier row{% if ref.nullable %}, or none{% else %}, or this one{% endif %}.
 {%- if ref.shared %}
-        rows = [r for r in self._rows if {% for c in ref.shared %}r[{{ c.target }}] == row[{{ c.name }}]{% if not loop.last %} and {% endif %}{% endfor %}]
+        rows = self._groups.get(({% for c in ref.shared %}{{ c.target }}, {% endfor %}{% for c in ref.shared %}row[{{ c.name }}], {% endfor %}), [])
 {%- else %}
         rows = self._rows
 {%- endif %}
 {%- if ref.nullable %}
-        other = self.rng.choice(rows) if rows and self.rng.random() < 0.7 else None
+        other = self.rng.choice(rows) if rows and {% if optional %}self._full and {% endif %}self.rng.random() < 0.7 else None
         if other:
 {%- for column in ref.columns %}
             row[{{ column.name }}] = other[{{ column.target }}]
@@ -170,14 +200,16 @@ class {{ class_name }}Generator:
 {%- endif %}
 {%- if uses_unused %}
 
-    def _unused_parent(self, table: str, column: str) -> Optional[Dict[str, Any]]:
+    def _unused_parent(self, table: str, column: str, required: bool) -> Optional[Dict[str, Any]]:
         """Like a random row, but each one is used only once."""
         if not self.reference_data.get(table):
             return None
         if table not in self._unused:
             self._unused[table] = self.rng.sample(self.reference_data[table], len(self.reference_data[table]))
         if self._count >= len(self._unused[table]):
-            raise ValueError(f"needs one row of {table} per row, and there are only {self._count}")
+            if not required:
+                return None
+            raise LookupError(f"needs one row of {table} per row, and there are only {self._count}")
         row = self._unused[table][self._count]
         return row if isinstance(row, dict) else {column: row}
 {%- endif %}
@@ -211,6 +243,7 @@ class GeneratorFactory:
         analyzed = schema.table_names
 
         result.warnings += schema.analysis_metadata.get("notes", [])
+        placed = set()
         for table in self.sort_by_dependencies(schema.tables, schema.relationships):
             keys = foreign_keys_of(table, schema)
             module = modules[table.name]
@@ -219,7 +252,8 @@ class GeneratorFactory:
             result.dependencies[table.name] = list(dict.fromkeys(key.to_table for key in keys))
             result.configs[table.name] = GeneratorConfig(entity_type=table.entity_type, table_name=table.name)
 
-            code = self._create_generator(table, keys, module)
+            code = self._create_generator(table, keys, module, later=analyzed - placed - {table.name})
+            placed.add(table.name)
             try:
                 compile(code, f"{module}.py", "exec")
             except (SyntaxError, ValueError) as error:
@@ -236,13 +270,19 @@ class GeneratorFactory:
             if outside:
                 result.warnings.append(f"{table.name}: refers to {', '.join(outside)}, which was not analyzed")
             result.warnings += [f"{table.name}: {note}" for note in table.notes]
+            computed = {column.name for column in table.columns if column.generated}
+            for names in table.unique_sets:
+                if computed & set(names):
+                    result.warnings.append(
+                        f"{table.name}: the database computes {', '.join(sorted(computed & set(names)))}, "
+                        "and large scenarios may repeat its values although they must be unique")
             if table.check_constraints:
                 result.warnings.append(
                     f"{table.name}: {table.check_constraints} CHECK constraint(s) are not taken into account")
         return result
 
     def _create_generator(self, table: Table, keys: List[ForeignKey], module: str,
-                          by_type_only: bool = False) -> str:
+                          by_type_only: bool = False, later: AbstractSet[str] = frozenset()) -> str:
         columns = [column for column in table.columns if not column.generated]
         available = {column.name for column in columns}
         by_name = {column.name: column for column in columns}
@@ -250,8 +290,19 @@ class GeneratorFactory:
         unique = self._unique_sets(table, available)
 
         parents, self_refs, expressions = [], [], {}
-        # Wider keys first: they settle the columns that narrower ones share.
-        for key in sorted(keys, key=lambda k: (k.to_table == table.name, -len(k.columns))):
+        # A reference to a table that is generated later stays empty where it may.
+        # Its other columns are left to the keys that share them.
+        waiting = [k for k in keys if k.to_table in later and any(by_name[c].nullable for c in k.columns)]
+        keys = [k for k in keys if k not in waiting]
+        elsewhere = {c for k in keys for c in k.columns}
+        for key in waiting:
+            empty = [c for c in key.columns if by_name[c].nullable]
+            expressions.update({c: "None" for c in empty if c not in elsewhere or len(empty) == 1})
+
+        # Several keys can share a column, such as a tenant. Required keys settle
+        # it, wider ones first; optional keys then follow it, or stay empty.
+        for key in sorted(keys, key=lambda k: (
+                k.to_table == table.name, any(by_name[c].nullable for c in k.columns), -len(k.columns))):
             pairs = list(zip(key.columns, key.to_columns))
             fresh = [c for c in key.columns if c not in expressions]
             if not fresh:
@@ -284,7 +335,8 @@ class GeneratorFactory:
                 "column": repr(key.to_columns[0]),
                 "matching": "{" + ", ".join(f"{t!r}: {source}" for t, source in matching.items()) + "}" if matching else "",
                 "required": not nullable,
-                "values": {c: f"{variable}[{t!r}] if {variable} else None" for c, t in pairs},
+                # Only the columns this key settles; those it shares keep their first source.
+                "values": {c: f"{variable}[{t!r}] if {variable} else None" for c, t in pairs if c in fresh},
                 "columns": key.columns,
             })
             for name, target in pairs:
@@ -320,6 +372,10 @@ class GeneratorFactory:
             self_refs=self_refs,
             uses_parent="_parent" in methods,
             uses_unused="_unused_parent" in methods,
+            optional=(bool(checked) or any(p["matching"] for p in parents)) and (
+                any(not p["required"] for p in parents) or any(r["nullable"] for r in self_refs)),
+            uses_groups=any(r["shared"] for r in self_refs),
+            can_run_out=bool(checked) or "_unused_parent" in methods or any(p["matching"] for p in parents),
             uses_matching=any(p["matching"] for p in parents),
             uses_json="json.dumps(" in body,
             uses_dates=uses_date or uses_datetime,

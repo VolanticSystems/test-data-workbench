@@ -118,6 +118,16 @@ def test_names_do_not_control_the_terminal(hostile_db, capsys, output_format):
     assert "\x1b]0;" not in capsys.readouterr().out
 
 
+def test_api_sql_moves_the_numbering():
+    from test_data_workbench.api.endpoints.generators import _as_sql
+    from test_data_workbench.core.models import Column, ConstraintType, Table
+    table = Table("it's", [Column("id", "INTEGER", constraints=[ConstraintType.PRIMARY_KEY], identity_always=True)])
+    sql = _as_sql(table, [{"id": 1}, {"id": 2}], True, "s")
+    assert sql.count("OVERRIDING SYSTEM VALUE") == 2
+    assert """setval(pg_get_serial_sequence('"s"."it''s"', 'id'), 2)""" in sql
+    assert "setval" not in _as_sql(table, [{"id": 1}], False, None)
+
+
 def test_api_runs_no_code_from_names(hostile_db, client, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     connection = {"connection": {"connection_string": hostile_db}}
@@ -250,7 +260,8 @@ class TestApiLimits:
             serve(["--host", host])
         assert error.value.code == 2
 
-    @pytest.mark.parametrize("path", ["//server/share/x.db", "\\\\server\\share\\x.db"])
+    @pytest.mark.parametrize("path", [
+        "//server/share/x.db", "\\\\server\\share\\x.db", "%2F%2Fserver/share/x.db", "%5C%5Cserver/x.db", "%2F%3F%3F/UNC/server/x.db"])
     def test_refuses_sqlite_over_the_network(self, client, path):
         response = client.post("/v4/schema/analyze", json={"connection": {"connection_string": f"sqlite:///{path}"}})
         assert response.status_code == 422

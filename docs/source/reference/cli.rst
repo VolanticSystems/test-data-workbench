@@ -7,8 +7,8 @@ All functionality is available through the single ``tdw`` command. Run
 text; this page is an overview.
 
 Every command exits with 0 on success and 1 on failure. ``deploy``, and ``demo``
-which runs it, also exit with 2 when the files were written but some rows would
-be refused. An unknown option exits with 2 as well, and Ctrl-C with 130.
+which runs it, exit with 3 when the files were written but some rows would be
+refused. A mistake in the command itself exits with 2, and Ctrl-C with 130.
 
 ``tdw analyze``
 ===============

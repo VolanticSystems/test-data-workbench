@@ -92,10 +92,11 @@ class RapidAdapter:
     def _check(schema_info: SchemaInfo, created: GeneratorSet):
         """Run every generator and check the rows. Returns a summary and what is wrong."""
         counts = ConfigurationBuilder().create_scenario_templates(schema_info)[CHECKED_SCENARIO].entities
-        dataset, errors = run_generators(schema_info, created.generators, counts, seed=0)
+        dataset, errors, short = run_generators(schema_info, created.generators, counts, seed=0)
         result = check_constraints(schema_info, dataset)
         for table, reason in errors.items():
             result.record(table, f"no rows could be generated ({reason})")
+        created.warnings += [f"{table}: {reason}" for table, reason in short.items()]
         return result.summary_line(), result.violations
 
     @staticmethod

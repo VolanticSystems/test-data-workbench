@@ -67,7 +67,7 @@ async def deploy(connection_string: str, output_dir: str, target_time: int = 90,
                   metadata_only: bool = False, schema: Optional[str] = None, force: bool = False) -> int:
     """Run the whole pipeline with live progress.
 
-    Returns the exit code: 0, 1 if nothing was written, or 2 if files were
+    Returns the exit code: 0, 1 if nothing was written, or 3 if files were
     written but some rows would break the rules of the database.
     """
 
@@ -166,7 +166,7 @@ async def deploy(connection_string: str, output_dir: str, target_time: int = 90,
         console.print(f"1. Generate linked data for all tables: [cyan]python {escape(output_dir)}/generate.py[/cyan]")
         console.print(f"2. Check a generator after editing it: [cyan]tdw validate {escape(output_dir)}/generators/<file>.py[/cyan]")
 
-        return 2 if result.violations else 0
+        return 3 if result.violations else 0
 
     console.print(Panel(
         f"[bold red]Deployment failed[/bold red]\n"

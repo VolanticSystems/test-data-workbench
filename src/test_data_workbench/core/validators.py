@@ -347,10 +347,6 @@ class GeneratorValidator:
         if code.count('for ') > 2:
             suggestions.append("Multiple loops detected - consider performance optimization")
         
-        # Check for large string concatenation
-        if '+=' in code and 'str' in code:
-            suggestions.append("String concatenation in loop - consider using list and join()")
-        
         # Check for repeated database connections
         if code.count('connect') > 1:
             suggestions.append("Multiple connections detected - consider connection pooling")

@@ -300,10 +300,11 @@ SQLAlchemy talks to implements `PEP 249
 Specification: a ``connect()`` function, a ``Connection`` object, a
 ``Cursor`` with ``execute()`` and the fetch methods.
 
-For a ``postgresql://`` connection string, SQLAlchemy's PostgreSQL dialect
-defaults to `psycopg2 <https://www.psycopg.org/docs/>`_ as that driver;
-written out fully, the same URL reads ``postgresql+psycopg2://``, exactly
-the form ``tests/test_postgres_integration.py`` uses. Nothing in
+For a ``postgresql://`` connection string, the driver depends on the version of
+SQLAlchemy: `psycopg2 <https://www.psycopg.org/docs/>`_ up to 2.0, and psycopg 3
+from 2.1. The analyzer settles it by turning the plain form into
+``postgresql+psycopg2://``, the driver that the ``postgres`` extra installs. To
+use another one, name it in the URL. Nothing in
 ``src/`` imports ``psycopg2`` directly, and it does not need to: SQLAlchemy
 loads it by name when a Postgres engine is created, the same way any DBAPI
 driver is loaded for its matching dialect. ``psycopg2-binary`` is listed in

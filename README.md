@@ -4,7 +4,7 @@
 [![Docs](https://github.com/VolanticSystems/test-data-workbench/actions/workflows/docs.yml/badge.svg)](https://volanticsystems.github.io/test-data-workbench/)
 ![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)
 ![License](https://img.shields.io/badge/license-Apache--2.0-green)
-![Tests](https://img.shields.io/badge/tests-501%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-575%20passing-brightgreen)
 
 Point it at a database. Get realistic, relationally intact test data back.
 
@@ -30,6 +30,7 @@ tdw deploy "sqlite:///shop.db" --output ./generated
 pip install faker pyyaml
 python generated/generate.py --scenario testing --format sql --seed 42
 
+# PostgreSQL needs its driver: pipx install "test-data-workbench[postgres]"
 # Read structure only, never touch row data
 tdw analyze "postgresql://user:pass@host/db" --metadata-only
 ```
@@ -93,7 +94,7 @@ graph TB
 - **Constraint Check** runs every generator once and checks the rows against the schema.
 - **Validators** check the structure of a generator without running it.
 
-The constraint check covers primary and unique keys, required columns, foreign keys, text lengths and allowed values. Deploy prints what it finds, by table and column, and exits with code 2 if some rows would be refused.
+The constraint check covers primary and unique keys, required columns, foreign keys, text lengths and allowed values. Deploy prints what it finds, by table and column, and exits with code 3 if some rows would be refused.
 
 ## Data access and privacy
 
@@ -127,8 +128,8 @@ Known limits, stated plainly:
 
 ## Quality
 
-- 501 tests, run on every push across Python 3.10, 3.11, and 3.12, on Linux and Windows, plus a PostgreSQL integration job against a real database.
-- Coverage includes execution-level tests of the generated code itself, not just compilation. The rows are inserted into real SQLite and PostgreSQL databases with every constraint enforced.
+- 575 tests, run on every push across Python 3.10, 3.11, and 3.12, on Linux and Windows, plus a PostgreSQL integration job against a real database.
+- Coverage includes execution-level tests of the generated code itself, not just compilation. The rows are inserted into real SQLite and PostgreSQL databases with every constraint enforced. That includes randomly made schemas with cycles, shared tenant keys and overlapping unique keys.
 - The suite encodes real found-the-hard-way regressions: hostile table and column names, unreachable databases, composite and self-referencing keys, and output that differs between systems.
 
 ## Roadmap

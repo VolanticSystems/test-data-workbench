@@ -18,7 +18,7 @@ and deployment path is ``async def``), and enough test files that plain
 would in a five-file project. pytest gives all three natively: fixtures,
 ``pytest-asyncio`` integration, and assertion introspection that reports
 what a failed ``assert`` actually compared, with no custom assertion
-methods to learn. The suite has 501 tests in 20 modules under ``tests/``,
+methods to learn. The suite has 575 tests in 21 modules under ``tests/``,
 counting each parametrized case. It runs on every push across three Python
 versions and two operating systems, and it is the reason the project can claim
 that a database accepts the rows its generated code produces.
@@ -106,7 +106,7 @@ in the same file:
    ]
 
 ``testpaths`` scopes collection to ``tests/``. The suite is organised as
-20 ``test_*.py`` modules plus one shared ``tests/conftest.py``, with no
+21 ``test_*.py`` modules plus one shared ``tests/conftest.py``, with no
 per-subdirectory ``conftest.py`` files and no separate ``unit/`` and
 ``integration/`` trees. Two modules can use a PostgreSQL server,
 ``test_postgres_integration.py`` and ``test_insertable.py``; everything else uses

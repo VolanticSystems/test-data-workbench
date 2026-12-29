@@ -109,6 +109,15 @@ def capacity(table: Table, counts: Dict[str, int]) -> int:
             if set(key.columns) <= open_names and key.to_table != table.name:
                 size *= max(counts.get(key.to_table, NO_LIMIT), 1)
                 open_names -= set(key.columns)
+        for key in table.foreign_key_sets:
+            # A key that shares a column with one above: only parents with the
+            # same value there, such as the same tenant, can be combined.
+            if set(key.columns) <= set(names) and open_names & set(key.columns) and key.to_table != table.name:
+                shared = set(key.columns) - open_names
+                groups = [counts[k.to_table] for k in table.foreign_key_sets
+                          if set(k.columns) <= shared and k.to_table in counts]
+                size = max(1, size * counts.get(key.to_table, NO_LIMIT) // max(1, *groups, 1) // 2)
+                open_names -= set(key.columns)
         for name in open_names:
             column = by_name[name]
             if column.is_primary_key and kind_of(column) == "integer":
