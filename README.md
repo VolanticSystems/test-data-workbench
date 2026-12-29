@@ -4,7 +4,7 @@
 [![Docs](https://github.com/VolanticSystems/test-data-workbench/actions/workflows/docs.yml/badge.svg)](https://volanticsystems.github.io/test-data-workbench/)
 ![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)
 ![License](https://img.shields.io/badge/license-Apache--2.0-green)
-![Tests](https://img.shields.io/badge/tests-403%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-377%20passing-brightgreen)
 
 Point it at a database. Get realistic, relationally intact test data back.
 
@@ -30,7 +30,7 @@ tdw deploy "sqlite:///shop.db" --output ./generated --seed 42
 tdw analyze "postgresql://user:pass@host/db" --metadata-only
 ```
 
-`tdw deploy` produces a complete working set in well under a second for typical schemas:
+`tdw deploy` writes a complete working set. The five-table demo schema takes well under a second. The main files:
 
 ```text
 generated/
@@ -91,7 +91,7 @@ After generation, a constraint check verifies the output satisfies primary-key u
 
 ## Data access and privacy
 
-Analysis is metadata-first: structure comes from schema reflection, not your rows. By default the analyzer samples a bounded number of rows per table (`LIMIT 100`) to detect value patterns.
+Analysis is metadata-first: structure comes from schema reflection, not your rows. By default the analyzer samples a bounded number of rows per table (`LIMIT 100`) to detect value patterns. Sampled values are not copied into the generated files.
 
 Pass `--metadata-only` and the analyzer issues **zero SQL statements that read table data**: no `SELECT`, no `COUNT`, no sampling. It works from reflected structure alone. This is verified by a test that captures every executed statement and asserts none read a user table. Use it when you may see a schema's shape but not its contents.
 
@@ -101,7 +101,7 @@ The analyzer also flags columns likely to hold personal data (email, name, addre
 
 **This is:** a schema-adaptive generator of realistic relational test data, with reproducible output and generated code you own.
 
-**This is not:** ML-based statistical synthesis, production-data masking, or an ETL pipeline. Those are different products with different risk profiles. This tool stays small enough that what it claims, it does every time.
+**This is not:** ML-based statistical synthesis, production-data masking, or an ETL pipeline. Those are different products with different risk profiles. Keeping the scope narrow is deliberate.
 
 Known limits, stated plainly:
 
@@ -112,7 +112,7 @@ Known limits, stated plainly:
 
 ## Quality
 
-- 403 tests, run on every push across Python 3.10, 3.11, and 3.12, on Linux and Windows, plus a PostgreSQL integration job against a real database.
+- 377 tests, run on every push across Python 3.10, 3.11, and 3.12, on Linux and Windows, plus a PostgreSQL integration job against a real database.
 - Coverage includes execution-level tests of the generated code itself, not just compilation: every template type is generated, executed, and checked for shape, nullability, referential integrity, and seed determinism.
 - The suite encodes real found-the-hard-way regressions: cycle detection in dependency sorting, fallback-ladder observability, cross-process determinism, and Windows tempfile semantics.
 

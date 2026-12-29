@@ -1,4 +1,4 @@
-"""FastAPI main application for V4 Team Coordination."""
+"""FastAPI application for Test Data Workbench."""
 
 import logging
 import time
@@ -22,7 +22,7 @@ request_count = 0
 async def lifespan(app: FastAPI):
     """Manage application lifecycle."""
     # Startup
-    logging.info("🚀 V4 Adaptive Framework API starting up")
+    logging.info("🚀 Test Data Workbench API starting up")
     
     # Initialize core systems
     from test_data_workbench.core.feature_flags import FeatureFlags
@@ -35,12 +35,12 @@ async def lifespan(app: FastAPI):
     yield
     
     # Shutdown
-    logging.info("🛑 V4 Adaptive Framework API shutting down")
+    logging.info("🛑 Test Data Workbench API shutting down")
 
 # Create FastAPI app
 app = FastAPI(
-    title="V4 Adaptive Framework API",
-    description="Team-Resilient Schema Analysis and Generator Creation System",
+    title="Test Data Workbench API",
+    description="Analyzes a database schema and generates Python test data generators for it.",
     version="4.0.0",
     docs_url="/docs",
     redoc_url="/redoc",
@@ -86,13 +86,13 @@ async def root():
     uptime = time.time() - startup_time
     
     return {
-        "message": "V4 Adaptive Framework - Team-Resilient Schema Analysis System",
+        "message": "Test Data Workbench API",
         "version": "4.0.0",
         "status": "operational",
         "uptime_seconds": round(uptime, 2),
         "requests_served": request_count,
         "capabilities": [
-            "90-second schema analysis",
+            "Schema analysis",
             "Auto-generator creation",
             "Team-safe templates",
             "Defensive fallbacks",
@@ -166,7 +166,7 @@ async def not_found_handler(request, exc):
             "message": f"The endpoint {request.url.path} does not exist",
             "available_endpoints": [
                 "/v4/schema/analyze - Analyze database schema",
-                "/v4/deployment/rapid - 90-second deployment",
+                "/v4/deployment/rapid - Analyze a schema and write generators",
                 "/v4/templates/list - Get team templates",
                 "/health - System health check",
                 "/docs - API documentation"
@@ -195,7 +195,7 @@ async def internal_error_handler(request, exc):
 if __name__ == "__main__":
     import argparse
     
-    parser = argparse.ArgumentParser(description="Run V4 Adaptive Framework API")
+    parser = argparse.ArgumentParser(description="Run Test Data Workbench API")
     parser.add_argument("--host", default="127.0.0.1", help="Host to bind to")
     parser.add_argument("--port", type=int, default=8000, help="Port to bind to") 
     parser.add_argument("--reload", action="store_true", help="Enable auto-reload for development")
@@ -203,7 +203,7 @@ if __name__ == "__main__":
     
     args = parser.parse_args()
     
-    print("🚀 Starting V4 Adaptive Framework API")
+    print("🚀 Starting Test Data Workbench API")
     print(f"📡 Server: http://{args.host}:{args.port}")
     print(f"📚 Docs: http://{args.host}:{args.port}/docs")
     print("🔄 Ready for team collaboration!")

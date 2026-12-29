@@ -233,10 +233,9 @@ this project's own deployment setup.
 synchronous, and that is the correct choice there, not an oversight.**
 ``cli/team.py`` writes a workspace ``README.md``, a pre-commit hook, a
 ``config_file``, ``quick_start.md``, and ``assignments.md``, all with
-plain ``open(path, "w")``. ``core/demo_coordinator.py``'s
-``export_demo_plan`` writes a JSON report the same way. ``cli/analyze.py``
+plain ``open(path, "w")``. ``cli/analyze.py``
 writes both a JSON results file and a YAML analysis-summary file with
-plain ``open(path, "w")``. None of those five call sites live inside an
+plain ``open(path, "w")``. None of those call sites live inside an
 ``async def`` function, so there is no event loop for a blocking call to
 stall in the first place; ``aiofiles`` would add a dependency and a thread
 hop there for no benefit. The result is a project where "generated output

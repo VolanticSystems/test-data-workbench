@@ -356,9 +356,8 @@ Locale: none configured
 Nowhere in this codebase does a ``Faker()`` call pass a locale. Every
 instantiation, in the generated-user, generated-product, generated-order,
 generated-review, and generic templates in ``generator_factory.py``, in the
-three skill-level templates in ``template_generator.py``, in the demo-database
-seeder in ``cli/demo.py``, and in the three static example templates under
-``generators/templates/``, is a bare ``Faker()``. That means every value this
+three skill-level templates in ``template_generator.py``, and in the
+demo-database seeder in ``cli/demo.py``, is a bare ``Faker()``. That means every value this
 project produces, across every table and every generator, comes from Faker's
 default locale (``en_US``). If a project needed locale-appropriate data, for
 instance Dutch-shaped addresses and phone numbers for a Netherlands-facing

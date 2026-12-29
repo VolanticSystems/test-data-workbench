@@ -1,4 +1,4 @@
-"""Rapid deployment endpoints - 90-second challenge."""
+"""Deployment endpoints: analyze a schema and write generators for it."""
 
 import logging
 import asyncio
@@ -18,12 +18,10 @@ active_deployments: Dict[str, Any] = {}
 async def rapid_deployment(request: RapidDeploymentRequest, 
                           background_tasks: BackgroundTasks):
     """
-    90-second rapid deployment for day-of-hackathon scenarios.
-    
-    This endpoint performs complete schema analysis, generator creation,
-    and team template generation in under 90 seconds.
-    
-    **Challenge Mode**: Beat the 90-second target!
+    Analyze a database schema and write generators, configuration and templates.
+
+    `target_time` is a reporting threshold, not a limit: a slower run still
+    completes, and the response reports `target_achieved` as false.
     """
     
     deployment_id = f"deploy_{hash(request.connection.connection_string)}_{int(asyncio.get_event_loop().time())}"
@@ -62,7 +60,7 @@ async def rapid_deployment(request: RapidDeploymentRequest,
         # Determine next steps based on success
         if result.success and target_achieved:
             next_steps = [
-                "🎉 Congratulations! Sub-90s deployment achieved",
+                "Deployment completed within the target time",
                 "📁 Review generated files in output directory",
                 "🧪 Run validation: GET /v4/validation/test-generators",
                 "👥 Share templates with your team",

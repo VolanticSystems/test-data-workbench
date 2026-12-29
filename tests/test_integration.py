@@ -14,7 +14,6 @@ from test_data_workbench.adaptation.rapid_deployment import RapidAdapter
 from test_data_workbench.core.defensive_manager import DefensiveGeneratorManager
 from test_data_workbench.core.template_generator import TeamTemplateGenerator
 from test_data_workbench.core.validators import TeamContributionValidator
-from test_data_workbench.core.demo_coordinator import DemoCoordinator
 
 
 class TestV4Integration:
@@ -197,32 +196,6 @@ class TestGenerator:
         # Clean up
         Path(f.name).unlink()
     
-    def test_demo_coordinator_integration(self):
-        """Test demo coordinator prepares fallback scenarios."""
-        coordinator = DemoCoordinator()
-        
-        # Prepare fallback demos
-        scenarios = coordinator.prepare_fallback_demos()
-        
-        assert len(scenarios) >= 3  # Should have multiple scenarios
-        
-        # Should always have emergency fallback
-        emergency_scenario = scenarios[-1]
-        assert "emergency" in emergency_scenario.name.lower()
-        
-        # Check demo readiness
-        status = coordinator.validate_demo_readiness()
-        
-        assert status.confidence_score >= 0  # Should have some confidence
-        assert status.fallback_plan is not None  # Should have fallback plan
-        
-        # Get demo report
-        report = coordinator.get_demo_report()
-        
-        assert "overall_readiness" in report
-        assert "feature_status" in report
-        assert "recommendations" in report
-    
     @pytest.mark.asyncio
     async def test_complete_workflow_integration(self):
         """Test complete end-to-end workflow."""
@@ -279,14 +252,6 @@ class TestGenerator:
 
                 Path(temp_path).unlink()
                 break
-        
-        # Step 7: Demo Preparation
-        coordinator = DemoCoordinator()
-        scenarios = coordinator.prepare_fallback_demos()
-        status = coordinator.validate_demo_readiness()
-        
-        assert len(scenarios) >= 3
-        assert status.fallback_plan is not None
     
     async def _generate_team_templates_async(self, template_gen, schema_info):
         """Helper to generate team templates asynchronously."""

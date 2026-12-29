@@ -168,7 +168,7 @@ class HealthCheckResponse(BaseModel):
 
 
 class RapidDeploymentRequest(BaseModel):
-    """Request for 90-second rapid deployment."""
+    """Request to analyze a schema and write generators for it."""
     model_config = ConfigDict(json_schema_extra={
         "examples": [{
             "connection": {

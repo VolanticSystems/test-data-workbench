@@ -62,14 +62,15 @@ topological sort of that graph rather than from anyone's memory of which
 tables depend on which. Parents are generated before children, so what comes
 out satisfies the constraints the database will actually enforce.
 
-Privacy by construction
------------------------
+Values invented, not copied
+---------------------------
 
-No real data is read to produce values. The schema supplies structure and the
-generators supply plausible values, so there is no anonymisation step to get
-wrong, because there was never anything personal in the pipeline. For the
-stricter case, a metadata-only mode issues no queries against table contents
-at all. :doc:`../concepts/privacy` covers the guarantee and its limits.
+The schema supplies structure and the generators supply plausible values.
+Existing rows are never copied into the output, so there is no anonymisation
+step to get wrong. By default the analyzer does read a bounded sample of rows,
+to recognize patterns such as email addresses. Where even that is not
+permitted, metadata-only mode issues no queries against table contents at all.
+:doc:`../concepts/privacy` covers the guarantee and its limits.
 
 The three ideas underneath
 ==========================

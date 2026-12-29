@@ -78,15 +78,6 @@ mounts six routers on it, one per concern. Two of those routers,
 :doc:`../concepts/architecture`); the API is a second door onto the same
 engine, not a parallel implementation of it.
 
-The API also shows up reflexively inside the project's own demo-readiness
-tooling. ``core/demo_coordinator.py`` defines ``DemoCoordinator``, which tests
-six features before a presentation, and one of them, ``"Live API Demo"``, is
-tested by ``_test_live_api``: it imports ``app`` from
-``test_data_workbench.api.main``, spins up
-``fastapi.testclient.TestClient(app)``, and asserts that ``GET /`` returns
-``200``. The FastAPI app is, among other things, one of the things this
-project checks is alive before someone demos it.
-
 App construction and lifespan
 ------------------------------
 
@@ -106,7 +97,7 @@ the current FastAPI-recommended replacement for the older
        yield
 
    app = FastAPI(
-       title="V4 Adaptive Framework API",
+       title="Test Data Workbench API",
        version="4.0.0",
        docs_url="/docs",
        redoc_url="/redoc",

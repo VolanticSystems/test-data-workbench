@@ -267,16 +267,6 @@ There are no ``.j2`` or ``.jinja`` files anywhere in this repository, and no
 literal, and there are exactly two places to find them:
 ``core/template_generator.py`` and ``adaptation/generator_factory.py``.
 
-The directory name ``generators/templates/`` is a trap for anyone searching
-for "the templates": it holds three files, ``basic_entity.py``,
-``relationship_aware.py``, and ``adaptive_generator.py``, and none of them
-contain any Jinja2 syntax at all. They are complete, directly runnable
-Python scripts, and their own module docstring says so plainly: "these files
-are reference examples for hackathon team members to copy and modify; they
-are standalone scripts... and are not imported by any code in this package."
-They are a different artifact for a different audience, human contributors
-looking for a copy-paste starting point, not templates the tool renders.
-
 Sharp edges and limits
 =======================
 

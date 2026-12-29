@@ -1,4 +1,4 @@
-"""90-second workflow for unknown production applications."""
+"""End-to-end workflow: analyze a schema, then write generators for it."""
 
 import asyncio
 import time
@@ -15,7 +15,7 @@ from test_data_workbench.core.template_generator import TeamTemplateGenerator
 
 
 class RapidAdapter:
-    """90-second workflow for unknown production applications."""
+    """End-to-end workflow: analyze a schema, then write generators for it."""
     
     def __init__(self):
         self.logger = logging.getLogger(__name__)
@@ -28,7 +28,7 @@ class RapidAdapter:
         """
         Complete analysis and generator creation workflow.
 
-        Target: Complete in 90 seconds
+        Target times (reported, not enforced):
         - Schema discovery: 30 seconds
         - Generator creation: 30 seconds
         - Template generation: 30 seconds
@@ -481,7 +481,7 @@ class BasicGenerator:
 async def rapid_deploy_cli(connection_string: str, output_dir: str = "generated") -> bool:
     """Command-line interface for rapid deployment."""
     
-    print("🚀 V4 Rapid Deployment - 90 Second Challenge")
+    print("Test Data Workbench: deployment")
     print("=" * 50)
     
     adapter = RapidAdapter()

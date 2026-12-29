@@ -10,7 +10,8 @@ Documentation held to a passing bar
 ===================================
 
 The site is built with `Sphinx <https://www.sphinx-doc.org/>`_ and the
-`Furo <https://pradyunsg.me/furo/>`_ theme, from reStructuredText sources under
+`Sphinx Book Theme <https://sphinx-book-theme.readthedocs.io/>`_, from
+reStructuredText sources under
 ``docs/source/``. It is compiled and deployed to GitHub Pages by a GitHub
 Actions workflow on every push to ``main``.
 

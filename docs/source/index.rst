@@ -6,8 +6,11 @@ Point it at a database. Get realistic, relationally intact test data back.
 Test Data Workbench connects to a database, reads its schema, works out what
 each table and column represents, and writes Python generators that produce
 plausible data for it. The generators come out as readable source you can edit
-and commit, insertion order respects foreign keys, and no real data is ever
-read, so nothing personal enters the pipeline.
+and commit, and insertion order respects foreign keys.
+
+By default the analysis samples a small number of existing rows to recognize
+patterns such as email addresses. With ``--metadata-only`` it reads the
+structure alone and never queries the contents of a table.
 
 It supports SQLite and PostgreSQL, installs as a single command-line tool, and
 takes about a minute to try.

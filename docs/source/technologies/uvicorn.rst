@@ -115,7 +115,7 @@ The dev-runner block parses four flags and passes them straight to
    if __name__ == "__main__":
        import argparse
 
-       parser = argparse.ArgumentParser(description="Run V4 Adaptive Framework API")
+       parser = argparse.ArgumentParser(description="Run Test Data Workbench API")
        parser.add_argument("--host", default="127.0.0.1", help="Host to bind to")
        parser.add_argument("--port", type=int, default=8000, help="Port to bind to")
        parser.add_argument("--reload", action="store_true", help="Enable auto-reload for development")
@@ -184,22 +184,20 @@ project's own test suite draws the line cleanly. ``tests/test_api.py``:
        with TestClient(app) as c:
            yield c
 
-and ``core/demo_coordinator.py``'s ``_test_live_api`` do the same thing:
-import ``app`` and hand it directly to Starlette's ``TestClient``. Neither
-one imports ``uvicorn``, opens a socket, or runs an event loop. That works
+The fixture imports ``app`` and hands it directly to Starlette's
+``TestClient``. It never imports ``uvicorn`` or opens a socket. That works
 precisely because ``app`` is nothing more than an ASGI-callable Python
 object once FastAPI has built it; ``TestClient`` drives it in-process,
 in the same thread, without any real network involved. Uvicorn only enters
 the picture when something needs to be reachable over an actual TCP
 connection, which is exactly what the code in `Starting the server`_ is for
-and exactly what the test suite and the demo checker deliberately avoid
-needing.
+and exactly what the test suite deliberately avoids needing.
 
 Sharp edges and limits
 -----------------------
 
-**Plain Uvicorn, not Uvicorn's "standard" extra.** ``pyproject.toml`` and
-``requirements.txt`` both pin ``uvicorn>=0.24.0`` with no extra; there is no
+**Plain Uvicorn, not Uvicorn's "standard" extra.** ``pyproject.toml``
+requires ``uvicorn>=0.24.0`` with no extra; there is no
 ``uvicorn[standard]`` anywhere in this project. That extra is what pulls in
 ``uvloop`` (a faster event-loop implementation) and ``httptools`` (a faster
 HTTP/1.1 parser). Uvicorn's own event-loop and HTTP-implementation settings
@@ -266,8 +264,8 @@ anywhere in the repository outside ``src/test_data_workbench/api``. There is
 no top-level ``api`` package for that string to resolve against once this
 project is installed or run from its normal working directory, so this block
 does not start a working server as written. The invocation that actually
-works is the one both ``tests/test_api.py`` and ``core/demo_coordinator.py``
-already use to reach the same object: ``test_data_workbench.api.main:app``,
+works names the same module ``tests/test_api.py`` imports the object from:
+``test_data_workbench.api.main:app``,
 for example ``uvicorn test_data_workbench.api.main:app --host 127.0.0.1
 --port 8000``. Nothing in the test suite runs this ``__main__`` block, so
 nothing in CI would catch a regression here.
