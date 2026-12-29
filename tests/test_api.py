@@ -103,8 +103,8 @@ class TestSchemaEndpoints:
         })
         assert response.status_code == 200
         data = response.json()
-        # Should return a fallback response, not a 500
-        assert "success" in data
+        # Reported as a failure in the body, not as a 500
+        assert data["success"] is False
 
     def test_schema_status(self, client):
         response = client.get("/v4/schema/status")
@@ -121,52 +121,6 @@ class TestSchemaEndpoints:
     def test_get_cached_not_found(self, client):
         response = client.get("/v4/schema/analyze/nonexistent_db")
         assert response.status_code == 404
-
-
-class TestGeneratorEndpoints:
-
-    def test_create_generators(self, client):
-        response = client.post("/v4/generators/create", json={
-            "database_name": "test_db",
-            "entity_types": ["user", "product"],
-            "skill_level": "beginner",
-        })
-        assert response.status_code == 200
-        data = response.json()
-        assert data["success"] is True
-        assert data["generators_created"] == 2
-
-    def test_generate_data(self, client):
-        response = client.post("/v4/generators/generate", json={
-            "scenario": "testing",
-            "entities": {"users": 10},
-        })
-        assert response.status_code == 200
-        data = response.json()
-        assert data["success"] is True
-
-
-class TestTemplateEndpoints:
-
-    def test_list_templates(self, client):
-        response = client.get("/v4/templates/list")
-        assert response.status_code == 200
-        data = response.json()
-        assert "templates" in data
-        assert len(data["templates"]) > 0
-
-
-class TestValidationEndpoints:
-
-    def test_validate_contribution(self, client):
-        response = client.post("/v4/validation/validate-contribution", json={
-            "file_path": "test.py",
-            "content": "class Foo: pass",
-            "contribution_type": "generator",
-        })
-        assert response.status_code == 200
-        data = response.json()
-        assert data["valid"] is True
 
 
 class TestDeploymentEndpoints:
@@ -200,21 +154,6 @@ class TestDeploymentEndpoints:
         assert response.status_code == 200
         data = response.json()
         assert "benchmark_completed" in data
-
-
-class TestTeamEndpoints:
-
-    def test_team_status(self, client):
-        response = client.get("/v4/team/status")
-        assert response.status_code == 200
-        data = response.json()
-        assert "system_health" in data
-
-    def test_team_dashboard(self, client):
-        response = client.get("/v4/team/dashboard")
-        assert response.status_code == 200
-        data = response.json()
-        assert data["team_status"] == "active"
 
 
 class TestErrorHandling:

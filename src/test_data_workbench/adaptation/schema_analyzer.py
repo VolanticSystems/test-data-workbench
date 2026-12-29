@@ -119,6 +119,9 @@ class SchemaAnalyzer:
 
             # Get database name
             db_name = engine.url.database or "unknown"
+            if engine.dialect.name == "sqlite":
+                # SQLite's name is a file path. Generated files get shared, so keep only the file name.
+                db_name = re.split(r"[\\/]", db_name)[-1]
 
             # Analyze tables in parallel for speed
             table_names = inspector.get_table_names()

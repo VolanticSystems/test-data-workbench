@@ -1,19 +1,34 @@
-"""Quality gates and validation endpoints."""
+"""Check a generator or scenario before using it."""
 
-import logging
+from pathlib import PurePath
+
 from fastapi import APIRouter
+
 from ..models import ContributionValidationRequest, ContributionValidationResponse
+from test_data_workbench.core.validators import TeamContributionValidator
 
 router = APIRouter()
-logger = logging.getLogger(__name__)
+
 
 @router.post("/validate-contribution", response_model=ContributionValidationResponse)
-async def validate_team_contribution(request: ContributionValidationRequest):
-    """Validate team member contributions for safety."""
+def validate_contribution(request: ContributionValidationRequest):
+    """
+    Check submitted generator code or a scenario.
+
+    The code is parsed, never run. A valid result means that it has the
+    expected structure and none of the blocked imports; it is not a security
+    review.
+    """
+    validator = TeamContributionValidator()
+    if request.contribution_type == "generator":
+        result = validator.generator_validator.validate_generator_code(
+            request.content, PurePath(request.file_path).stem)
+    else:
+        result = validator.validate_scenario_text(request.content)
+
     return ContributionValidationResponse(
-        valid=True,
-        errors=[],
-        warnings=["Consider adding unit tests"],
-        suggestions=["Add documentation"],
-        safe_to_integrate=True
+        valid=result.valid,
+        errors=result.errors,
+        warnings=result.warnings,
+        suggestions=result.suggestions,
     )

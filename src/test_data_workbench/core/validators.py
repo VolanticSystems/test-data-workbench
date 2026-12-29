@@ -379,24 +379,28 @@ class TeamContributionValidator:
         """Validate YAML scenario contribution."""
         
         try:
-            import yaml
-            
-            with open(file_path, 'r', encoding='utf-8') as f:
-                data = yaml.safe_load(f)
-        
-        except yaml.YAMLError as e:
-            return ValidationResult(
-                valid=False,
-                errors=[f"YAML parsing error: {e}"],
-                warnings=[],
-                suggestions=["Fix YAML syntax"]
-            )
+            text = file_path.read_text(encoding='utf-8')
         except Exception as e:
             return ValidationResult(
                 valid=False,
                 errors=[f"Could not read file: {e}"],
                 warnings=[],
                 suggestions=[]
+            )
+        return self.validate_scenario_text(text)
+
+    def validate_scenario_text(self, text: str) -> ValidationResult:
+        """Validate the YAML text of a scenario."""
+        import yaml
+
+        try:
+            data = yaml.safe_load(text)
+        except yaml.YAMLError as e:
+            return ValidationResult(
+                valid=False,
+                errors=[f"YAML parsing error: {e}"],
+                warnings=[],
+                suggestions=["Fix YAML syntax"]
             )
         
         # Validate scenario structure

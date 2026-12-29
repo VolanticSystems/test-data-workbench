@@ -90,16 +90,6 @@ async def analyze_schema(connection_string: str, output_file: Optional[str] = No
     return schema_info
 
 
-def display_name(database_name: str) -> str:
-    """Shorten path-like database names (SQLite files) to their basename for display.
-
-    JSON/saved output keeps the full name; this only affects console panels.
-    """
-    if "/" in database_name or "\\" in database_name:
-        return database_name.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
-    return database_name
-
-
 def display_table_format(schema_info: SchemaInfo) -> None:
     """Display results in formatted tables."""
 
@@ -108,7 +98,7 @@ def display_table_format(schema_info: SchemaInfo) -> None:
 
     console.print(Panel(
         f"[bold green]Analysis complete[/bold green]\n"
-        f"Database: {display_name(schema_info.database_name)}\n"
+        f"Database: {schema_info.database_name}\n"
         f"Tables: {len(schema_info.tables)}\n"
         f"Relationships: {len(schema_info.relationships)}"
         f"{mode_line}",
@@ -245,7 +235,7 @@ def display_summary_format(schema_info: SchemaInfo) -> None:
         entity_type = table.entity_type.value
         entity_counts[entity_type] = entity_counts.get(entity_type, 0) + 1
 
-    console.print(f"[bold]{display_name(schema_info.database_name)} analysis summary[/bold]")
+    console.print(f"[bold]{schema_info.database_name} analysis summary[/bold]")
     console.print(f"Tables: {len(schema_info.tables)}")
     console.print(f"Relationships: {len(schema_info.relationships)}")
     console.print(f"Business rules: {len(schema_info.business_rules)}")

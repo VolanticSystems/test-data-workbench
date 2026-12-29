@@ -1,21 +1,18 @@
 """Schema analysis endpoints."""
 
 import logging
-from fastapi import APIRouter, HTTPException, BackgroundTasks
-from typing import Dict, Any
+import time
+from fastapi import APIRouter, HTTPException
 
+from ..analyses import StoredAnalysis, analyses
 from ..models import SchemaAnalysisRequest, SchemaAnalysisResponse
 from test_data_workbench.adaptation.schema_analyzer import SchemaAnalyzer
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
-# In-memory cache for demo purposes (use Redis in production)
-analysis_cache: Dict[str, Any] = {}
-
 @router.post("/analyze", response_model=SchemaAnalysisResponse)
-async def analyze_production_schema(request: SchemaAnalysisRequest, 
-                                   background_tasks: BackgroundTasks):
+async def analyze_production_schema(request: SchemaAnalysisRequest):
     """
     Analyze unknown database schema and return generator strategy.
     
@@ -27,17 +24,22 @@ async def analyze_production_schema(request: SchemaAnalysisRequest,
         logger.info(f"Starting schema analysis for database")
         
         # Check cache first
-        cache_key = hash(request.connection.connection_string)
-        if cache_key in analysis_cache:
+        cached = analyses.get(request.connection.connection_string)
+        if cached:
             logger.info("Returning cached schema analysis")
-            return analysis_cache[cache_key]
+            return cached.response
         
         # Perform analysis
+        started = time.perf_counter()
         analyzer = SchemaAnalyzer()
         schema_info = await analyzer.analyze_production_schema(
             request.connection.connection_string
         )
         
+        # The analyzer reports a failed connection as an empty schema with an error.
+        if "error" in schema_info.analysis_metadata:
+            raise RuntimeError(schema_info.analysis_metadata["error"])
+
         # Count entity types
         entity_type_counts = {}
         for table in schema_info.tables:
@@ -51,15 +53,12 @@ async def analyze_production_schema(request: SchemaAnalysisRequest,
             tables_found=len(schema_info.tables),
             entity_types=entity_type_counts,
             relationships_detected=len(schema_info.relationships),
-            analysis_time=schema_info.analysis_metadata.get('analysis_time', 0.0),
+            analysis_time=time.perf_counter() - started,
             analysis_metadata=schema_info.analysis_metadata
         )
         
         # Cache the result
-        analysis_cache[cache_key] = response
-        
-        # Schedule cache cleanup in background
-        background_tasks.add_task(cleanup_old_cache_entries)
+        analyses.add(request.connection.connection_string, StoredAnalysis(schema_info, response))
         
         logger.info(f"Schema analysis completed: {response.tables_found} tables, "
                    f"{response.relationships_detected} relationships")
@@ -93,10 +92,10 @@ async def get_cached_analysis(database_name: str):
     """
     
     # Search cache for database name
-    for cached_response in analysis_cache.values():
-        if cached_response.database_name == database_name:
-            logger.info(f"Retrieved cached analysis for {database_name}")
-            return cached_response
+    cached = analyses.find(database_name)
+    if cached:
+        logger.info(f"Retrieved cached analysis for {database_name}")
+        return cached.response
     
     raise HTTPException(
         status_code=404, 
@@ -111,9 +110,7 @@ async def clear_analysis_cache():
     
     Use this endpoint to force fresh analysis on next request.
     """
-    global analysis_cache
-    cache_size = len(analysis_cache)
-    analysis_cache.clear()
+    cache_size = analyses.clear()
     
     logger.info(f"Cleared {cache_size} cached schema analyses")
     
@@ -131,11 +128,8 @@ async def schema_analysis_status():
     """
     
     cache_info = {
-        "cached_analyses": len(analysis_cache),
-        "databases_analyzed": list(set(
-            response.database_name for response in analysis_cache.values()
-            if response.success
-        ))
+        "cached_analyses": len(analyses),
+        "databases_analyzed": analyses.names()
     }
     
     return {
@@ -150,18 +144,3 @@ async def schema_analysis_status():
             "Rapid mode (30 second target)"
         ]
     }
-
-async def cleanup_old_cache_entries():
-    """Background task to prevent cache from growing too large."""
-    global analysis_cache
-    
-    # Keep only the most recent 50 analyses
-    if len(analysis_cache) > 50:
-        # Remove oldest entries (simple FIFO for demo)
-        items_to_remove = len(analysis_cache) - 50
-        keys_to_remove = list(analysis_cache.keys())[:items_to_remove]
-        
-        for key in keys_to_remove:
-            del analysis_cache[key]
-        
-        logger.info(f"Cache cleanup: removed {items_to_remove} old entries")

@@ -55,7 +55,7 @@ declare a parameter as ``Depends(some_callable)``, and FastAPI resolves and
 calls it per request, commonly used for shared database sessions,
 authentication, or pagination parameters. It is worth naming here because it
 is one of FastAPI's signature features, but it is also worth being precise
-that none of the six routers in this project use it. Grepping
+that none of the five routers in this project use it. Grepping
 ``src/test_data_workbench/api/`` for ``Depends`` turns up nothing; every
 handler here is self-contained, either calling straight into the core engine
 or building its response directly.
@@ -72,9 +72,8 @@ How it fits this project
 -------------------------
 
 ``src/test_data_workbench/api/main.py`` builds one ``FastAPI`` instance and
-mounts six routers on it, one per concern. Two of those routers,
-``schema_router`` and ``deployment_router``, call directly into the same
-``SchemaAnalyzer`` and ``RapidAdapter`` classes the CLI uses (see
+mounts five routers on it, one per concern. They call directly into the same
+analyzer, generator factory, validators and templates the CLI uses (see
 :doc:`../concepts/architecture`); the API is a second door onto the same
 engine, not a parallel implementation of it.
 
@@ -116,27 +115,23 @@ Router organisation and versioned prefixes
 --------------------------------------------
 
 ``api/endpoints/`` has one module per area, ``schema``, ``generators``,
-``templates``, ``validation``, ``deployment``, ``team``, each exporting a bare
-``APIRouter()``. ``main.py`` mounts all six under a versioned prefix with a
+``templates``, ``validation``, ``deployment``, each exporting a bare
+``APIRouter()``. ``main.py`` mounts all five under a versioned prefix with a
 tag for OpenAPI grouping:
 
 .. code-block:: python
 
    app.include_router(schema_router, prefix="/v4/schema", tags=["Schema Analysis"])
    app.include_router(generator_router, prefix="/v4/generators", tags=["Generator Creation"])
-   app.include_router(template_router, prefix="/v4/templates", tags=["Team Templates"])
+   app.include_router(template_router, prefix="/v4/templates", tags=["Templates"])
    app.include_router(validation_router, prefix="/v4/validation", tags=["Quality Gates"])
    app.include_router(deployment_router, prefix="/v4/deployment", tags=["Rapid Deployment"])
-   app.include_router(team_router, prefix="/v4/team", tags=["Team Coordination"])
 
 This is what gives ``/docs`` its grouped, tagged Swagger UI with no manual
 OpenAPI authoring: FastAPI walks the routers, their path operations, and the
-tags attached at mount time to build the document. A handful of routes,
-``/``, ``/health``, and ``/v4/team/status``, are registered directly on
-``app`` in ``main.py`` instead of through a router; the ``/v4/team/status``
-one duplicates ground also covered by ``team_router``'s own
-``GET /dashboard``, so team-related state is readable from two different
-paths.
+tags attached at mount time to build the document. Two routes, ``/`` and
+``/health``, are registered directly on ``app`` in ``main.py`` instead of
+through a router.
 
 Request and response models
 -----------------------------
@@ -166,8 +161,7 @@ to a schema FastAPI validates the outgoing response against and documents in
 .. code-block:: python
 
    @router.post("/analyze", response_model=SchemaAnalysisResponse)
-   async def analyze_production_schema(request: SchemaAnalysisRequest,
-                                        background_tasks: BackgroundTasks):
+   async def analyze_production_schema(request: SchemaAnalysisRequest):
        ...
 
 Cross-cutting middleware
@@ -271,16 +265,8 @@ the body.
 Background tasks for the one real deferred job
 --------------------------------------------------
 
-``BackgroundTasks`` shows up in two routers, both to defer cleanup work past
-the point the response has already been sent. The schema-analysis endpoint
-schedules cache trimming:
-
-.. code-block:: python
-
-   background_tasks.add_task(cleanup_old_cache_entries)
-
-which keeps the in-memory ``analysis_cache`` dict at 50 entries or fewer. The
-rapid-deployment endpoint schedules something with a much longer horizon:
+The rapid-deployment endpoint uses ``BackgroundTasks`` to defer cleanup past
+the point the response has already been sent:
 
 .. code-block:: python
 
@@ -292,9 +278,9 @@ rapid-deployment endpoint schedules something with a much longer horizon:
 ``asyncio.sleep`` does not block the event loop, so this does not stall other
 requests, but it does mean every rapid deployment leaves a coroutine parked
 for an hour, and there is no cap on how many of those can be outstanding at
-once. Both caches, ``analysis_cache`` and ``active_deployments``, are plain
-process-local dictionaries with no persistence: a restart forgets everything
-in them, cleanup tasks included.
+once. Schema analyses need no such task: ``api/analyses.py`` keeps the 50 most
+recently used and drops the rest as new ones arrive. Both stores are local to
+the process, so a restart forgets everything in them.
 
 Testing the endpoints
 ------------------------
@@ -326,17 +312,17 @@ push, is described in :doc:`../reference/testing`.
 Sharp edges and limits
 -----------------------
 
-**Most routers are thinner than the CLI.** Only ``schema_router`` and
-``deployment_router`` call into real engine classes (``SchemaAnalyzer``,
-``RapidAdapter``). ``generators.py``'s ``POST /v4/generators/create`` does not
-call ``GeneratorFactory`` at all, its own comment says so directly,
-"``# Implementation would use GeneratorFactory``", and instead returns counts
-derived from ``len(request.entity_types)``. ``validation.py``'s
-``POST /v4/validation/validate-contribution`` always returns ``valid=True``
-regardless of the submitted ``content``. ``team.py``'s ``GET /dashboard``
-returns a fixed ``active_members: 5``. This is consistent with the API being
-explicitly secondary, but it means the OpenAPI schema documents endpoints that
-do not yet do the thing their name and description imply.
+**The generator endpoints depend on an earlier request.** ``POST
+/v4/generators/create`` and ``POST /v4/generators/generate`` work on a schema
+that ``POST /v4/schema/analyze`` has already stored, and answer ``404`` if there
+is none. ``generate`` returns rows in the response body, so it is limited to
+10,000 rows per request; larger volumes belong in the generators that ``tdw
+deploy`` writes.
+
+**Validation is a structural check, not a security review.** ``POST
+/v4/validation/validate-contribution`` parses submitted code and never runs it.
+It looks for the expected class and methods and a short list of blocked
+imports, which a determined author could work around.
 
 **Async endpoints wrapping blocking, synchronous database calls.**
 ``SchemaAnalyzer.analyze_production_schema`` in
@@ -374,8 +360,8 @@ nothing anywhere raises a ``500``. The structured ``incident_id`` error body
 ``internal_error_handler`` promises is therefore unreachable for the case it
 was written for, a genuine bug in a handler.
 
-**All server-side state is process-local memory.** ``analysis_cache``,
-``active_deployments``, and ``request_count``/``startup_time`` are plain
+**All server-side state is process-local memory.** The analysis store in
+``api/analyses.py``, ``active_deployments``, and ``request_count``/``startup_time`` are plain
 module-level dictionaries and variables. None of it persists across a
 restart, and none of it is shared if the API is ever run with more than one
 uvicorn worker; each worker would report a different health check and cache

@@ -11,6 +11,7 @@ htmlcov/
 
 # Project-specific
 benchmark_output/
+temp/
 *.db
 
 # Sphinx documentation build output

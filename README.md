@@ -4,7 +4,7 @@
 [![Docs](https://github.com/VolanticSystems/test-data-workbench/actions/workflows/docs.yml/badge.svg)](https://volanticsystems.github.io/test-data-workbench/)
 ![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)
 ![License](https://img.shields.io/badge/license-Apache--2.0-green)
-![Tests](https://img.shields.io/badge/tests-384%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-405%20passing-brightgreen)
 
 Point it at a database. Get realistic, relationally intact test data back.
 
@@ -44,7 +44,7 @@ generated/
 
 Three decisions shape the system:
 
-**Generated code is the product.** Instead of generating rows behind an API, the Workbench generates *generator source code* from your schema. You can diff it, extend it, and check it into your repo. When the tool is wrong about a column, you fix one obvious line, not a configuration DSL.
+**Generated code is the product.** The Workbench can return rows, but its main output is *generator source code* from your schema. You can diff it, extend it, and check it into your repo. When the tool is wrong about a column, you fix one obvious line, not a configuration DSL.
 
 **Degrade, never fail.** Every generation path has a four-level fallback ladder (specialized → generic → simple → minimal). An unrecognized table gets a plainer generator, not a stack trace. Failures are isolated per table and reported, not cascaded.
 
@@ -112,7 +112,7 @@ Known limits, stated plainly:
 
 ## Quality
 
-- 384 tests, run on every push across Python 3.10, 3.11, and 3.12, on Linux and Windows, plus a PostgreSQL integration job against a real database.
+- 405 tests, run on every push across Python 3.10, 3.11, and 3.12, on Linux and Windows, plus a PostgreSQL integration job against a real database.
 - Coverage includes execution-level tests of the generated code itself, not just compilation: every template type is generated, executed, and checked for shape, nullability, referential integrity, and seed determinism.
 - The suite encodes real found-the-hard-way regressions: cycle detection in dependency sorting, fallback-ladder observability, cross-process determinism, and Windows tempfile semantics.
 

@@ -69,8 +69,8 @@ subclass per request or response shape the FastAPI app accepts or returns:
 ``TeamTemplate``/``TeamTemplatesResponse``,
 ``DataGenerationRequest``/``DataGenerationResponse``,
 ``ContributionValidationRequest``/``ContributionValidationResponse``,
-``HealthCheckResponse``, ``RapidDeploymentRequest``/``RapidDeploymentResponse``,
-and ``TeamStatusResponse``.
+``HealthCheckResponse``, and
+``RapidDeploymentRequest``/``RapidDeploymentResponse``.
 
 The rest of the system, ``core`` and ``adaptation``, is built on plain
 ``@dataclass`` types instead (``EntityType`` and ``ConstraintType`` are plain
@@ -146,9 +146,10 @@ Aliasing around a name collision
        """Request for test data generation."""
        model_config = ConfigDict(populate_by_name=True, json_schema_extra={...})
 
-       scenario: str = Field("testing", description="Business scenario to generate")
-       entities: Optional[Dict[str, int]] = Field(None, description="Custom entity counts")
-       format: str = Field("json", description="Output format: json, csv, sql")
+       database_name: Optional[str] = Field(None, description="An analyzed database; the latest one if omitted")
+       scenario: str = Field("testing", description="Scenario that sets the counts when entities is omitted")
+       entities: Optional[Dict[str, Annotated[int, Field(ge=1)]]] = Field(None, description="Table name to row count")
+       format: Literal["json", "csv", "sql"] = Field("json", description="Output format")
        validate_output: bool = Field(True, description="Validate generated data", alias="validate")
 
 The Python attribute is ``validate_output``; the wire field, what a client
@@ -157,9 +158,8 @@ actually sends and what appears in the OpenAPI schema, is ``validate``, via
 side, but the bare word is already overloaded inside this codebase:
 ``src/test_data_workbench/core/validators.py`` defines ``SchemaValidator``,
 ``GeneratorValidator``, and ``TeamContributionValidator``, all built around a
-shared ``ValidationResult`` dataclass (see :doc:`python`), and
-``SchemaValidator.validate_generated_data`` is, in fact, the check this flag
-turns on or off. Naming the Pydantic attribute ``validate_output`` instead of
+shared ``ValidationResult`` dataclass (see :doc:`python`). The flag itself
+turns on ``check_constraints`` from ``adaptation/constraint_check.py``. Naming the Pydantic attribute ``validate_output`` instead of
 ``validate`` keeps that one boolean from colliding, in name only, with the
 broader concept of validating a team contribution. ``populate_by_name=True``
 is what still allows the model to be built from Python code using the
@@ -177,8 +177,7 @@ Most path operations declare a ``response_model``:
 .. code-block:: python
 
    @router.post("/analyze", response_model=SchemaAnalysisResponse)
-   async def analyze_production_schema(request: SchemaAnalysisRequest,
-                                        background_tasks: BackgroundTasks):
+   async def analyze_production_schema(request: SchemaAnalysisRequest):
 
 FastAPI reads the request parameter's annotation and the ``response_model``
 for every router it mounts, and builds the OpenAPI document from those two
@@ -189,7 +188,7 @@ configuration and attaches them to the matching operation in the schema.
 
 Not every path operation gives it a model to read. ``DELETE
 /v4/schema/analyze/cache`` and ``GET /v4/schema/status`` in ``schema.py``;
-``GET /v4/team/dashboard`` in ``team.py``; and ``GET
+and ``GET
 /v4/deployment/rapid/status``, ``GET /v4/deployment/rapid/{deployment_id}``,
 and ``POST /v4/deployment/rapid/benchmark`` in ``deployment.py`` all return a
 plain ``dict`` literal with no ``response_model=`` argument at all. The root
@@ -288,25 +287,23 @@ complaint. That split is a deliberate, documented tradeoff (see
 data" is true of exactly one file in this codebase, not of the system as a
 whole.
 
-Several fields inside ``api/models.py`` are typed more loosely than their own
-descriptions imply. ``GeneratorCreationRequest.skill_level``,
-``DataGenerationRequest.format``, ``RapidDeploymentRequest.output_preference``,
-and ``ContributionValidationRequest.contribution_type`` are all plain
-``str``, even though their descriptions or worked examples name a closed set
-of values ("beginner"/"intermediate"/"advanced",
-"json"/"csv"/"sql", "minimal"/"standard"/"comprehensive"). None of them use
-``Literal[...]`` or an ``Enum`` the way ``core/models.py`` uses
-``EntityType`` for a comparable closed vocabulary; a request with
-``"format": "xml"`` passes model validation cleanly.
+Closed sets of values are declared with ``Literal[...]``:
+``GeneratorCreationRequest.skill_level``, ``DataGenerationRequest.format`` and
+``ContributionValidationRequest.contribution_type``. A request with
+``"format": "xml"`` is refused with a ``422``. The exception is
+``RapidDeploymentRequest.output_preference``, a plain ``str`` whose description
+names three values and which accepts any text.
 
 A handful of fields are typed ``Dict[str, Any]`` or ``List[Dict[str, Any]]``:
 ``SchemaAnalysisResponse.analysis_metadata``, ``HealthCheckResponse.system_info``,
-``TeamStatusResponse.recent_activity``. Pydantic confirms the outer shape and
+``DataGenerationResponse.data``. Pydantic confirms the outer shape and
 stops there; nothing checks what is inside. That is a reasonable choice for
 genuinely free-form metadata, but it also means the OpenAPI schema cannot
 describe those fields' actual contents.
 
-None of the numeric fields carry a range constraint. ``DatabaseConnection.timeout``,
+Most numeric fields carry no range constraint; the row counts in
+``DataGenerationRequest.entities``, which must be at least 1, are the exception.
+``DatabaseConnection.timeout``,
 ``SchemaAnalysisRequest.max_tables``, and ``RapidDeploymentRequest.target_time``
 are plain ``int``/``Optional[int]`` with a default and nothing else.
 Pydantic 2.5 supports ``Field(gt=0)`` and similar bounds, and this codebase

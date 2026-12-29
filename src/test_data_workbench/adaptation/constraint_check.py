@@ -12,7 +12,7 @@ fields, foreign keys pointing at nothing).
 
 import inspect
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from test_data_workbench.adaptation.generator_factory import GeneratorFactory
 from test_data_workbench.core.models import SchemaInfo, Table
@@ -151,6 +151,7 @@ def generate_sample_dataset(
     schema: SchemaInfo,
     generated_code: Dict[str, str],
     sample_size: int = 20,
+    counts: Optional[Dict[str, int]] = None,
 ) -> Dict[str, List[Dict[str, Any]]]:
     """Execute generated generator source, in dependency order, to build
     a small in-memory sample dataset - purely so :func:`check_constraints`
@@ -161,6 +162,9 @@ def generate_sample_dataset(
     accept it (the order/review-style templates), matching how
     :meth:`GeneratorFactory._create_order_generator` and friends expect
     to be wired up.
+
+    With ``counts`` (table name to row count), only those tables are
+    generated, each with its own number of rows.
 
     Best effort by design: a table whose generator source fails to exec,
     defines no ``*Generator`` class, or raises while generating, is
@@ -175,7 +179,7 @@ def generate_sample_dataset(
 
     for table in ordered_tables:
         code = generated_code.get(table.name)
-        if not code:
+        if not code or (counts is not None and table.name not in counts):
             continue
 
         try:
@@ -195,7 +199,7 @@ def generate_sample_dataset(
                 if "reference_data" in init_params
                 else generator_cls()
             )
-            records = instance.generate(sample_size)
+            records = instance.generate(counts[table.name] if counts is not None else sample_size)
         except Exception:
             continue
 

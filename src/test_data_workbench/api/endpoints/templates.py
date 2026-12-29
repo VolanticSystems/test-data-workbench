@@ -1,30 +1,37 @@
-"""Team template endpoints."""
+"""Starting templates for writing a generator by hand."""
 
-import logging
+from typing import Literal, Optional
+
 from fastapi import APIRouter
-from ..models import TeamTemplatesResponse, TeamTemplate
+
+from ..models import TeamTemplate, TeamTemplatesResponse
+from test_data_workbench.core.template_generator import TeamTemplateGenerator
 
 router = APIRouter()
-logger = logging.getLogger(__name__)
+
+ENTITY_TYPES = ("user", "customer", "product", "order", "review")
+
 
 @router.get("/list", response_model=TeamTemplatesResponse)
-async def get_contribution_templates():
-    """Return templates for team members to safely add features."""
-    
+def get_contribution_templates(
+    entity_type: Optional[Literal["user", "customer", "product", "order", "review"]] = None,
+    skill_level: Optional[Literal["beginner", "intermediate", "advanced"]] = None,
+):
+    """Return starting templates, optionally for one entity type or skill level."""
+    generator = TeamTemplateGenerator()
     templates = [
         TeamTemplate(
-            name="User Generator - Beginner",
-            skill_level="beginner",
-            entity_type="user",
-            description="Safe template for generating user data",
-            template_code="# Basic user generator template",
-            safe_areas=["generate_record method", "field customization"],
-            avoid_areas=["core validation", "schema analysis"]
+            name=f"{entity}_{level}",
+            skill_level=level,
+            entity_type=entity,
+            description=info["description"],
+            template_code=generator.create_generator_template(entity, skill_level=level),
+            safe_areas=info["safe_areas"],
         )
+        for entity in ENTITY_TYPES if entity_type in (None, entity)
+        for level, info in generator.skill_levels.items() if skill_level in (None, level)
     ]
-    
     return TeamTemplatesResponse(
         templates=templates,
-        contribution_guide="# Team Contribution Guide\nWelcome to the team!",
-        readme_content="# Project README\nGenerated test data framework"
+        contribution_guide=generator.create_contribution_template("generator", skill_level or "beginner"),
     )

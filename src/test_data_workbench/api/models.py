@@ -1,7 +1,7 @@
-"""API models for team coordination endpoints."""
+"""Request and response models for the API."""
 
 from pydantic import BaseModel, ConfigDict, Field
-from typing import Dict, List, Any, Optional
+from typing import Annotated, Any, Dict, List, Literal, Optional
 from datetime import datetime
 from test_data_workbench.core.models import EntityType
 
@@ -53,17 +53,19 @@ class GeneratorCreationRequest(BaseModel):
     """Request for generator creation."""
     model_config = ConfigDict(json_schema_extra={
         "examples": [{
-            "database_name": "ecommerce_prod",
+            "database_name": "shop",
             "entity_types": ["user", "product", "order"],
             "skill_level": "intermediate",
             "include_relationships": True,
         }]
     })
 
-    database_name: str
-    entity_types: List[str]
-    skill_level: str = Field("beginner", description="Target skill level for generators")
-    include_relationships: bool = Field(True, description="Include relationship handling")
+    database_name: str = Field(..., description="Name returned by POST /v4/schema/analyze")
+    entity_types: List[str] = Field(
+        default_factory=list, description="Entity types or table names; empty for every table")
+    skill_level: Literal["beginner", "intermediate", "advanced"] = Field(
+        "beginner", description="Which starting template to include")
+    include_relationships: bool = Field(True, description="Fill foreign keys from the tables they refer to")
 
 
 class GeneratorCreationResponse(BaseModel):
@@ -71,13 +73,13 @@ class GeneratorCreationResponse(BaseModel):
     model_config = ConfigDict(json_schema_extra={
         "examples": [{
             "success": True,
-            "generators_created": 8,
-            "fallbacks_created": 8,
-            "templates_created": 12,
-            "generation_time": 15.7,
+            "generators_created": 1,
+            "fallbacks_created": 0,
+            "templates_created": 1,
+            "generation_time": 0.02,
             "files": {
-                "generators/user_generator.py": "Primary user data generator",
-                "generators/templates/user_beginner.py": "Beginner-friendly user template",
+                "generators/users.py": "class UsersGenerator: ...",
+                "generators/templates/users_beginner.py": "class UsersGenerator: ...",
             },
         }]
     })
@@ -87,41 +89,40 @@ class GeneratorCreationResponse(BaseModel):
     fallbacks_created: int
     templates_created: int
     generation_time: float
-    files: Dict[str, str]
+    files: Dict[str, str] = Field(..., description="Path to source code")
 
 
 class TeamTemplate(BaseModel):
-    """Team contribution template."""
+    """Starting template for a generator."""
     name: str
     skill_level: str
     entity_type: str
     description: str
     template_code: str
     safe_areas: List[str]
-    avoid_areas: List[str]
 
 
 class TeamTemplatesResponse(BaseModel):
-    """Response with team templates."""
+    """Starting templates and how to use them."""
     templates: List[TeamTemplate]
     contribution_guide: str
-    readme_content: str
 
 
 class DataGenerationRequest(BaseModel):
     """Request for test data generation."""
     model_config = ConfigDict(populate_by_name=True, json_schema_extra={
         "examples": [{
-            "scenario": "small_store",
+            "database_name": "shop",
             "entities": {"users": 100, "products": 250, "orders": 150},
             "format": "json",
             "validate": True,
         }]
     })
 
-    scenario: str = Field("testing", description="Business scenario to generate")
-    entities: Optional[Dict[str, int]] = Field(None, description="Custom entity counts")
-    format: str = Field("json", description="Output format: json, csv, sql")
+    database_name: Optional[str] = Field(None, description="An analyzed database; the latest one if omitted")
+    scenario: str = Field("testing", description="Scenario that sets the counts when entities is omitted")
+    entities: Optional[Dict[str, Annotated[int, Field(ge=1)]]] = Field(None, description="Table name to row count")
+    format: Literal["json", "csv", "sql"] = Field("json", description="Output format")
     validate_output: bool = Field(True, description="Validate generated data", alias="validate")
 
 
@@ -131,11 +132,12 @@ class DataGenerationResponse(BaseModel):
     records_generated: Dict[str, int]
     generation_time: float
     validation_results: Dict[str, bool]
-    download_urls: Dict[str, str]
+    errors: List[str]
+    data: Dict[str, Any] = Field(..., description="Rows per table: a list for json, text for csv and sql")
 
 
 class ContributionValidationRequest(BaseModel):
-    """Request for validating team contributions."""
+    """A generator or scenario to check."""
     model_config = ConfigDict(json_schema_extra={
         "examples": [{
             "file_path": "generators/custom_user.py",
@@ -146,7 +148,7 @@ class ContributionValidationRequest(BaseModel):
 
     file_path: str
     content: str
-    contribution_type: str
+    contribution_type: Literal["generator", "scenario"]
 
 
 class ContributionValidationResponse(BaseModel):
@@ -155,7 +157,6 @@ class ContributionValidationResponse(BaseModel):
     errors: List[str]
     warnings: List[str]
     suggestions: List[str]
-    safe_to_integrate: bool
 
 
 class HealthCheckResponse(BaseModel):
@@ -194,13 +195,3 @@ class RapidDeploymentResponse(BaseModel):
     outputs_created: Dict[str, int]
     ready_for_team: bool
     next_steps: List[str]
-
-
-class TeamStatusResponse(BaseModel):
-    """Team collaboration status."""
-    active_contributors: int
-    contributions_today: int
-    validation_queue: int
-    feature_flags: Dict[str, bool]
-    system_health: str
-    recent_activity: List[Dict[str, Any]]

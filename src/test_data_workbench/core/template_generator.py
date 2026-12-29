@@ -1,8 +1,6 @@
 """Create templates allowing team members to contribute safely."""
 
 from typing import Dict, List, Optional
-import re
-
 from jinja2 import Template
 from pathlib import Path
 
@@ -729,8 +727,7 @@ compare the two, so that your own edits are not overwritten.
 ''')
         
         return template.render(
-            # SQLite names are file paths; show only the file.
-            database_name=re.split(r"[\\/]", schema_info.database_name)[-1],
+            database_name=schema_info.database_name,
             example_class=(
                 "".join(word.capitalize() for word in schema_info.tables[0].name.split("_")) + "Generator"
                 if schema_info.tables else ""

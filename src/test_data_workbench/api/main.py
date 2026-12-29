@@ -13,7 +13,7 @@ from test_data_workbench import __version__
 from .models import *
 from .endpoints import (
     schema_router, generator_router, template_router,
-    validation_router, deployment_router, team_router
+    validation_router, deployment_router
 )
 
 # Global state for tracking system health
@@ -49,7 +49,7 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# Add CORS middleware for team collaboration
+# Allow browser front ends running on this machine
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:3000", "http://localhost:8080"],  # Add your frontend URLs
@@ -76,10 +76,9 @@ async def track_requests(request, call_next):
 # Include routers
 app.include_router(schema_router, prefix="/v4/schema", tags=["Schema Analysis"])
 app.include_router(generator_router, prefix="/v4/generators", tags=["Generator Creation"])
-app.include_router(template_router, prefix="/v4/templates", tags=["Team Templates"])
+app.include_router(template_router, prefix="/v4/templates", tags=["Templates"])
 app.include_router(validation_router, prefix="/v4/validation", tags=["Quality Gates"])
 app.include_router(deployment_router, prefix="/v4/deployment", tags=["Rapid Deployment"])
-app.include_router(team_router, prefix="/v4/team", tags=["Team Coordination"])
 
 # Root endpoint
 @app.get("/", response_model=dict)
@@ -95,15 +94,18 @@ async def root():
         "requests_served": request_count,
         "capabilities": [
             "Schema analysis",
-            "Auto-generator creation",
-            "Team-safe templates",
-            "Defensive fallbacks",
-            "Quality validation"
+            "Generator creation",
+            "Test data generation",
+            "Generator validation",
+            "Starting templates"
         ],
         "endpoints": {
             "schema_analysis": "/v4/schema/analyze",
             "rapid_deployment": "/v4/deployment/rapid",
-            "team_templates": "/v4/templates/list",
+            "create_generators": "/v4/generators/create",
+            "generate_data": "/v4/generators/generate",
+            "validate_generator": "/v4/validation/validate-contribution",
+            "templates": "/v4/templates/list",
             "health_check": "/health",
             "documentation": "/docs"
         }
@@ -136,27 +138,6 @@ async def health_check():
         }
     )
 
-# Team status endpoint
-@app.get("/v4/team/status", response_model=TeamStatusResponse)
-async def team_status():
-    """Get real-time team collaboration status."""
-    feature_flags = getattr(app.state, 'feature_flags', None)
-    flag_status = {}
-    if feature_flags:
-        for flag in feature_flags.enabled_features:
-            flag_status[flag] = True
-        for flag in feature_flags.disabled_features:
-            flag_status[flag] = False
-    
-    return TeamStatusResponse(
-        active_contributors=0,  # Would be tracked in real implementation
-        contributions_today=0,
-        validation_queue=0,
-        feature_flags=flag_status,
-        system_health="excellent",
-        recent_activity=[]
-    )
-
 # Error handlers
 @app.exception_handler(404)
 async def not_found_handler(request, exc):
@@ -169,7 +150,10 @@ async def not_found_handler(request, exc):
             "available_endpoints": [
                 "/v4/schema/analyze - Analyze database schema",
                 "/v4/deployment/rapid - Analyze a schema and write generators",
-                "/v4/templates/list - Get team templates",
+                "/v4/generators/create - Create generators for an analyzed database",
+                "/v4/generators/generate - Generate rows for an analyzed database",
+                "/v4/validation/validate-contribution - Check a generator or scenario",
+                "/v4/templates/list - Get starting templates",
                 "/health - System health check",
                 "/docs - API documentation"
             ],
@@ -188,7 +172,7 @@ async def internal_error_handler(request, exc):
             "error": "Internal server error",
             "message": "An unexpected error occurred. The system has fallbacks enabled.",
             "recovery_action": "The system will automatically attempt recovery",
-            "support": "Check system health at /health or contact team lead",
+            "support": "Check the server log, and system health at /health",
             "incident_id": f"inc_{int(time.time())}"
         }
     )
