@@ -7,11 +7,15 @@ through this module or ``repr()``.
 
 import keyword
 import re
+import sys
 import unicodedata
 from typing import Dict, Iterable
 
 # Windows reserves these names for devices, with or without an extension.
 _RESERVED = {"con", "prn", "aux", "nul"} | {f"{p}{i}" for p in ("com", "lpt") for i in range(1, 10)}
+# A generator with the name of one of these would be imported in its place when
+# a script next to it runs.
+_IMPORTED = set(sys.stdlib_module_names) | {"faker", "yaml", "templates"}
 _MAX_LENGTH = 80
 
 
@@ -24,7 +28,7 @@ def module_name(name: str) -> str:
         return "table"
     if text[0].isdigit():
         text = f"t_{text}"
-    if keyword.iskeyword(text) or text in _RESERVED:
+    if keyword.iskeyword(text) or text in _RESERVED or text in _IMPORTED:
         text = f"{text}_"
     return text
 

@@ -5,6 +5,7 @@ made by :mod:`test_data_workbench.core.identifiers`. That is what stops a table
 or column name from becoming code.
 """
 
+import heapq
 from dataclasses import dataclass, field, replace
 from typing import Dict, List, Optional
 
@@ -43,6 +44,15 @@ TABLE = {{ table }}
 # Columns whose combined values may not repeat.
 UNIQUE = {{ unique }}
 {%- endif %}
+{%- if unique %}
+
+
+def comparable(value: Any) -> Any:
+    """A form in which values that a database may consider equal are equal."""
+    if isinstance(value, list):
+        return tuple(comparable(item) for item in value)
+    return value.casefold() if isinstance(value, str) else value
+{%- endif %}
 
 
 class {{ class_name }}Generator:
@@ -66,6 +76,9 @@ class {{ class_name }}Generator:
 {%- if uses_unused %}
         self._unused = {}
 {%- endif %}
+{%- if uses_matching %}
+        self._index = {}
+{%- endif %}
 {%- if self_refs %}
         self._rows = []
 {%- endif %}
@@ -75,16 +88,24 @@ class {{ class_name }}Generator:
         return [self._next_row() for _ in range(count)]
 
     def _next_row(self) -> Dict[str, Any]:
-{%- if unique %}
+{%- if unique or uses_matching %}
         for _ in range(1000):
             row = self._row(self._count + 1)
-            keys = [(columns, tuple(row[c] for c in columns)) for columns in UNIQUE]
+{%- if uses_matching %}
+            if row is None:
+                continue
+{%- endif %}
+{%- if unique %}
+            keys = [(columns, tuple(comparable(row[c]) for c in columns)) for columns in UNIQUE]
             keys = [key for key in keys if None not in key[1]]
             if not any(key in self._seen for key in keys):
                 self._seen.update(keys)
                 break
+{%- else %}
+            break
+{%- endif %}
         else:
-            raise ValueError(f"{TABLE}: no unused values left for {UNIQUE} after {self._count} rows")
+            raise ValueError(f"no {{ "unused values left for " if unique else "" }}{% if unique %}{UNIQUE}{% else %}rows of the referenced tables fit together{% endif %} after {self._count} rows")
 {%- else %}
         row = self._row(self._count + 1)
 {%- endif %}
@@ -94,9 +115,13 @@ class {{ class_name }}Generator:
 {%- endif %}
         return row
 
-    def _row(self, number: int) -> Dict[str, Any]:
+    def _row(self, number: int) -> {% if uses_matching %}Optional[Dict[str, Any]]{% else %}Dict[str, Any]{% endif %}:
 {%- for ref in parents %}
-        {{ ref.variable }} = self.{{ ref.method }}({{ ref.table }}, {{ ref.column }})
+        {{ ref.variable }} = self.{{ ref.method }}({{ ref.table }}, {{ ref.column }}{% if ref.matching %}, {{ ref.matching }}{% endif %})
+{%- if ref.matching and ref.required %}
+        if {{ ref.variable }} is None and self.reference_data.get({{ ref.table }}):
+            return None  # Nothing fits the values chosen above; try others.
+{%- endif %}
 {%- endfor %}
         row = {
 {%- for column in columns %}
@@ -105,13 +130,19 @@ class {{ class_name }}Generator:
         }
 {%- for ref in self_refs %}
         # Refers to this same table: use an earlier row{% if ref.nullable %}, or none{% else %}, or this one{% endif %}.
+{%- if ref.shared %}
+        rows = [r for r in self._rows if {% for c in ref.shared %}r[{{ c.target }}] == row[{{ c.name }}]{% if not loop.last %} and {% endif %}{% endfor %}]
+{%- else %}
+        rows = self._rows
+{%- endif %}
 {%- if ref.nullable %}
-        other = self.rng.choice(self._rows) if self._rows and self.rng.random() < 0.7 else None
+        other = self.rng.choice(rows) if rows and self.rng.random() < 0.7 else None
+        if other:
 {%- for column in ref.columns %}
-        row[{{ column.name }}] = other[{{ column.target }}] if other else None
+            row[{{ column.name }}] = other[{{ column.target }}]
 {%- endfor %}
 {%- else %}
-        other = self.rng.choice(self._rows) if self._rows else row
+        other = self.rng.choice(rows) if rows else row
 {%- for column in ref.columns %}
         row[{{ column.name }}] = other[{{ column.target }}]
 {%- endfor %}
@@ -120,9 +151,18 @@ class {{ class_name }}Generator:
         return row
 {%- if uses_parent %}
 
-    def _parent(self, table: str, column: str) -> Optional[Dict[str, Any]]:
-        """A random row of a referenced table. Plain values stand for the given column."""
+    def _parent(self, table: str, column: str{% if uses_matching %}, matching: Optional[Dict[str, Any]] = None{% endif %}) -> Optional[Dict[str, Any]]:
+        """A random row of a referenced table{% if uses_matching %} that has the given values{% endif %}. Plain values stand for the given column."""
         rows = self.reference_data.get(table)
+{%- if uses_matching %}
+        if rows and matching and None not in matching.values():
+            key = (table, *matching)
+            if key not in self._index:
+                self._index[key] = {}
+                for row in rows:
+                    self._index[key].setdefault(tuple(row[c] for c in matching), []).append(row)
+            rows = self._index[key].get(tuple(matching.values()))
+{%- endif %}
         if not rows:
             return None
         row = self.rng.choice(rows)
@@ -137,7 +177,7 @@ class {{ class_name }}Generator:
         if table not in self._unused:
             self._unused[table] = self.rng.sample(self.reference_data[table], len(self.reference_data[table]))
         if self._count >= len(self._unused[table]):
-            raise ValueError(f"{TABLE}: needs one row of {table} per row, and there are only {self._count}")
+            raise ValueError(f"needs one row of {table} per row, and there are only {self._count}")
         row = self._unused[table][self._count]
         return row if isinstance(row, dict) else {column: row}
 {%- endif %}
@@ -170,6 +210,7 @@ class GeneratorFactory:
         result = GeneratorSet({}, {}, {}, {}, modules=modules)
         analyzed = schema.table_names
 
+        result.warnings += schema.analysis_metadata.get("notes", [])
         for table in self.sort_by_dependencies(schema.tables, schema.relationships):
             keys = foreign_keys_of(table, schema)
             module = modules[table.name]
@@ -194,6 +235,7 @@ class GeneratorFactory:
             outside = sorted({key.to_table for key in keys} - analyzed)
             if outside:
                 result.warnings.append(f"{table.name}: refers to {', '.join(outside)}, which was not analyzed")
+            result.warnings += [f"{table.name}: {note}" for note in table.notes]
             if table.check_constraints:
                 result.warnings.append(
                     f"{table.name}: {table.check_constraints} CHECK constraint(s) are not taken into account")
@@ -208,47 +250,60 @@ class GeneratorFactory:
         unique = self._unique_sets(table, available)
 
         parents, self_refs, expressions = [], [], {}
-        for key in keys:
+        # Wider keys first: they settle the columns that narrower ones share.
+        for key in sorted(keys, key=lambda k: (k.to_table == table.name, -len(k.columns))):
+            pairs = list(zip(key.columns, key.to_columns))
             fresh = [c for c in key.columns if c not in expressions]
             if not fresh:
                 continue
-            nullable = all(by_name[c].nullable for c in key.columns)
+            shared = [(c, t) for c, t in pairs if c not in fresh]
+            # One null is enough to make a whole reference optional.
+            nullable = any(by_name[c].nullable for c in fresh)
+
+            def without_parent(name: str) -> str:
+                column = by_name[name]
+                return "None" if nullable and column.nullable else value_expression(_without_name(column))
+
             if key.to_table == table.name:
                 self_refs.append({
                     "nullable": nullable,
-                    "columns": [{"name": repr(c), "target": repr(t)} for c, t in zip(key.columns, key.to_columns)],
+                    "columns": [{"name": repr(c), "target": repr(t)} for c, t in pairs if c in fresh],
+                    "shared": [{"name": repr(c), "target": repr(t)} for c, t in shared],
                 })
-                expressions.update({c: "None" for c in fresh})
+                expressions.update({c: without_parent(c) for c in fresh})
                 continue
-            used_once = any(set(key.columns) == set(columns) for columns in unique)
+
+            used_once = not shared and any(set(key.columns) == set(columns) for columns in unique)
             variable = f"parent_{len(parents) + 1}"
+            settled = {c: p["values"][c] for p in parents for c in p["values"]}
+            matching = {t: settled[c] for c, t in shared if c in settled}
             parents.append({
                 "variable": variable,
                 "method": "_unused_parent" if used_once else "_parent",
                 "table": repr(key.to_table),
                 "column": repr(key.to_columns[0]),
+                "matching": "{" + ", ".join(f"{t!r}: {source}" for t, source in matching.items()) + "}" if matching else "",
+                "required": not nullable,
+                "values": {c: f"{variable}[{t!r}] if {variable} else None" for c, t in pairs},
+                "columns": key.columns,
             })
-            for name, target in zip(key.columns, key.to_columns):
-                if name not in expressions:
-                    column = by_name[name]
-                    placeholder = "None" if nullable else value_expression(_without_name(column))
-                    expressions[name] = f"{variable}[{target!r}] if {variable} else {placeholder}"
+            for name, target in pairs:
+                if name in fresh:
+                    expressions[name] = f"{variable}[{target!r}] if {variable} else {without_parent(name)}"
 
         sequence = self._sequence_column(table, expressions)
         for column in columns:
             if column.name in expressions:
                 continue
-            if column.name == sequence:
+            if column.name == sequence or column.identity_always:
                 expressions[column.name] = "number"
             else:
                 expressions[column.name] = value_expression(
                     _without_name(column) if by_type_only else column, table.name)
 
         # A counter never repeats, so its uniqueness needs no bookkeeping.
-        checked = [columns_ for columns_ in unique
-                   if sequence not in columns_ and not any(
-                       p["method"] == "_unused_parent" and set(columns_) == set(k.columns)
-                       for p, k in zip(parents, [k for k in keys if k.to_table != table.name]))]
+        once = [set(p["columns"]) for p in parents if p["method"] == "_unused_parent"]
+        checked = [names for names in unique if sequence not in names and set(names) not in once]
 
         body = "\n".join(expressions.values())
         uses_datetime = "self._datetime(" in body
@@ -265,6 +320,7 @@ class GeneratorFactory:
             self_refs=self_refs,
             uses_parent="_parent" in methods,
             uses_unused="_unused_parent" in methods,
+            uses_matching=any(p["matching"] for p in parents),
             uses_json="json.dumps(" in body,
             uses_dates=uses_date or uses_datetime,
             uses_date=uses_date,
@@ -304,29 +360,52 @@ class GeneratorFactory:
     def sort_by_dependencies(tables: List[Table], relationships: List[Relationship]) -> List[Table]:
         """Order tables so that parents come before the tables that refer to them.
 
-        A cycle has no such order; it is broken at the first table reached twice.
-        Uses its own stack, so a long chain of tables cannot exhaust Python's.
+        A cycle has no such order. It is broken at a reference that may be null,
+        if there is one; a cycle of required references cannot be filled.
         """
-        by_name = {table.name: table for table in tables}
-        parents = {name: [] for name in by_name}
-        for relationship in relationships:
-            if relationship.from_table in parents and relationship.to_table in by_name:
-                parents[relationship.from_table].append(relationship.to_table)
+        position = {table.name: number for number, table in enumerate(tables)}
+        pending = {name: {} for name in position}  # table -> {parent: is it required}
+        children = {name: set() for name in position}
+        for rel in relationships:
+            if rel.from_table in position and rel.to_table in position and rel.from_table != rel.to_table:
+                parents = pending[rel.from_table]
+                parents[rel.to_table] = parents.get(rel.to_table, False) or rel.required
+                children[rel.to_table].add(rel.from_table)
 
-        ordered, visited = [], set()
-        for start in by_name:
-            stack = [(start, iter(parents[start]))] if start not in visited else []
-            visited.add(start)
-            while stack:
-                name, remaining = stack[-1]
-                parent = next((p for p in remaining if p not in visited), None)
-                if parent is None:
-                    ordered.append(by_name[name])
-                    stack.pop()
-                else:
-                    visited.add(parent)
-                    stack.append((parent, iter(parents[parent])))
+        ordered = []
+        ready = [position[name] for name, parents in pending.items() if not parents]
+        heapq.heapify(ready)
+        left = dict.fromkeys(position)
+        while left:
+            if ready:
+                name = tables[heapq.heappop(ready)].name
+            else:
+                name = _where_to_break(pending, next(iter(left)), left)
+            if name not in left:
+                continue
+            del left[name]
+            pending[name] = {}
+            ordered.append(tables[position[name]])
+            for child in children[name]:
+                if child in left and pending[child].pop(name, None) is not None and not pending[child]:
+                    heapq.heappush(ready, position[child])
         return ordered
+
+
+def _where_to_break(pending: Dict[str, Dict[str, bool]], start: str, left: Dict[str, None]) -> str:
+    """A table of a cycle to place before its parents, preferably one that can do without them."""
+    path = [start]
+    while True:
+        parent = next(iter(pending[path[-1]]))
+        if parent in path:
+            cycle = path[path.index(parent):]
+            break
+        path.append(parent)
+    for candidates in (cycle, left):
+        for name in candidates:
+            if not any(pending[name].values()):
+                return name
+    return cycle[0]
 
 
 def foreign_keys_of(table: Table, schema: SchemaInfo) -> List[ForeignKey]:

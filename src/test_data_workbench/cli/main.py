@@ -22,7 +22,6 @@ def _package_version() -> str:
 
 def build_parser() -> argparse.ArgumentParser:
     """Build the top-level argument parser and register every subcommand."""
-    # Imported lazily so that `tdw --version` stays fast and side-effect free.
     from . import analyze, deploy, demo, validate
 
     parser = argparse.ArgumentParser(

@@ -89,6 +89,18 @@ def classify_column_pii(column_name: str) -> Optional[str]:
     return best_category
 
 
+def _match_case(tables: List[Table]) -> None:
+    """Spell foreign keys the way their target is spelled; SQLite ignores case in names."""
+    by_name = {table.name.lower(): table for table in tables}
+    for table in tables:
+        for key in table.foreign_key_sets:
+            target = by_name.get(key.to_table.lower())
+            if target:
+                key.to_table = target.name
+                columns = {column.name.lower(): column.name for column in target.columns}
+                key.to_columns = [columns.get(name.lower(), name) for name in key.to_columns]
+
+
 def _column_of_type(name: str, declared) -> Column:
     """A column with the details of a reflected SQLAlchemy type."""
     base = getattr(declared, "data_type", None)
@@ -166,7 +178,9 @@ def _describe_error(error: Exception, connection_string: str = "") -> str:
         password = sa.engine.make_url(connection_string).password
     except Exception:
         password = None
-    if password:
+    # Replacing a very short password would garble ordinary words; drivers do not
+    # print passwords, so this is a second line of defense.
+    if password and len(str(password)) >= 4:
         message = message.replace(str(password), "***")
     return message or type(error).__name__
 
@@ -184,7 +198,7 @@ def _require_sqlite_file(url: sa.engine.URL) -> None:
 
 
 class SchemaAnalyzer:
-    """Reverse-engineer any PostgreSQL e-commerce database schema."""
+    """Read the structure of a SQLite or PostgreSQL database."""
     
     def __init__(self):
         self.entity_patterns = {
@@ -233,8 +247,8 @@ class SchemaAnalyzer:
                 # SQLite's name is a file path. Generated files get shared, so keep only the file name.
                 db_name = re.split(r"[\\/]", db_name)[-1]
 
-            # Analyze tables in parallel for speed
-            table_names = inspector.get_table_names(schema=schema)
+            left_out = self._tables_to_leave_out(engine, schema or inspector.default_schema_name)
+            table_names = [name for name in inspector.get_table_names(schema=schema) if name not in left_out]
 
             tasks = [
                 self._analyze_table(engine, inspector, table_name, metadata_only, schema)
@@ -244,6 +258,9 @@ class SchemaAnalyzer:
             tables = await asyncio.gather(*tasks)
             skipped = [name for name, table in zip(table_names, tables) if table is None]
             tables = [t for t in tables if t is not None]
+
+            if engine.dialect.name == "sqlite":
+                _match_case(tables)
 
             # Detect relationships
             relationships = self._detect_relationships(tables)
@@ -266,6 +283,8 @@ class SchemaAnalyzer:
                     'analysis_type': 'rapid_production',
                     'metadata_only': metadata_only,
                     'dialect': engine.dialect.name,
+                    'schema': schema,
+                    'notes': [f"{name}: left out, {reason}" for name, reason in sorted(left_out.items())],
                     'other_schemas': [] if tables else self._schemas_with_tables(inspector, schema),
                 },
                 pii_columns=pii_columns,
@@ -313,11 +332,13 @@ class SchemaAnalyzer:
                 if key["constrained_columns"] and key["referred_columns"]
             ]
             unique_sets = [list(u["column_names"]) for u in inspector.get_unique_constraints(table_name, schema=schema)]
-            for index in inspector.get_indexes(table_name, schema=schema):
-                names = index["column_names"]
-                partial = any(option.endswith("_where") for option in index.get("dialect_options", {}))
-                if index.get("unique") and all(names) and not partial and names not in unique_sets:
-                    unique_sets.append(list(names))
+            notes = []
+            for names, expression in self._unique_indexes(engine, inspector, table_name, schema):
+                if names is None:
+                    notes.append(f"the unique index on {expression} is not taken into account")
+                elif names not in unique_sets:
+                    unique_sets.append(names)
+            notes += self._postgresql_notes(engine, table_name, schema)
             try:
                 checks = len(inspector.get_check_constraints(table_name, schema=schema))
             except NotImplementedError:
@@ -344,7 +365,8 @@ class SchemaAnalyzer:
                 column.nullable = info.get("nullable", True) and info["name"] not in primary_key
                 column.default = info.get("default")
                 column.constraints = constraints
-                column.generated = bool(info.get("computed")) or bool((info.get("identity") or {}).get("always"))
+                column.generated = bool(info.get("computed"))
+                column.identity_always = bool((info.get("identity") or {}).get("always"))
                 columns.append(column)
 
             return Table(
@@ -355,9 +377,91 @@ class SchemaAnalyzer:
                 foreign_key_sets=foreign_keys,
                 unique_sets=unique_sets,
                 check_constraints=checks,
+                notes=notes,
             )
         except Exception:
             return None
+
+    @staticmethod
+    def _tables_to_leave_out(engine: sa.Engine, schema: Optional[str]) -> Dict[str, str]:
+        """Tables that hold another table's data, with the reason they get no generator."""
+        with engine.connect() as conn:
+            if engine.dialect.name == "postgresql":
+                rows = conn.execute(sa.text(
+                    "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+                    "WHERE c.relispartition AND c.relkind IN ('r', 'p') AND n.nspname = :schema"), {"schema": schema})
+                return {row[0]: "a partition is filled through its parent table" for row in rows}
+            if engine.dialect.name == "sqlite":
+                everything = {row[0]: row[1] or "" for row in conn.execute(
+                    sa.text("SELECT name, sql FROM sqlite_master WHERE type = 'table'"))}
+                virtual = [name for name, sql in everything.items()
+                           if re.match(r"\s*CREATE\s+VIRTUAL\s", sql, re.IGNORECASE)]
+                shadows = [f"{name}_{part}" for name in virtual for part in (
+                    "data", "idx", "content", "docsize", "config", "segments", "segdir", "stat",
+                    "node", "parent", "rowid")]
+                return {name: "it belongs to a virtual table, which this tool does not support"
+                        for name in [*virtual, *shadows] if name in everything}
+        return {}
+
+    @staticmethod
+    def _unique_indexes(engine: sa.Engine, inspector, table_name: str, schema: Optional[str]):
+        """(column names, None) for each unique index, or (None, expression) if it cannot be followed.
+
+        Partial indexes count as full ones, and lower(x) as x, because values are
+        kept apart without regard to case. Both are stricter than needed.
+        """
+        found = []
+        if engine.dialect.name == "sqlite":
+            # SQLAlchemy overlooks some of SQLite's unique constraints and all of
+            # its expression indexes, so ask SQLite.
+            with engine.connect() as conn:
+                indexes = conn.execute(sa.text(
+                    "SELECT l.name, m.sql FROM pragma_index_list(:name) l "
+                    "LEFT JOIN sqlite_master m ON m.type = 'index' AND m.name = l.name "
+                    "WHERE l.\"unique\" = 1 ORDER BY l.name"), {"name": table_name}).all()
+                for name, sql in indexes:
+                    parts = [row[0] for row in conn.execute(sa.text(
+                        "SELECT name FROM pragma_index_xinfo(:name) WHERE key = 1 ORDER BY seqno"), {"name": name})]
+                    if None in parts:
+                        inside = re.search(r"\sON\s.*?\((.*)\)\s*(?:WHERE.*)?$", sql or "", re.I | re.S)
+                        parts = [part.strip() for part in re.split(
+                            r",(?![^(]*\))", inside.group(1) if inside else "an expression")]
+                    found.append(parts)
+        else:
+            for index in inspector.get_indexes(table_name, schema=schema):
+                if index.get("unique"):
+                    found.append([part or "" for part in index.get("expressions") or index["column_names"]])
+        columns = {column["name"].lower(): column["name"] for column in inspector.get_columns(table_name, schema=schema)}
+        result = []
+        for parts in found:
+            names = []
+            for part in parts:
+                simple = re.fullmatch(r"(?:lower|upper)\(\(?\"?([^\"():]+)\"?\)?(?:::[\w ]+)?\)", part.strip(), re.I)
+                names.append(columns.get((simple.group(1) if simple else part).strip().strip('"').lower()))
+            result.append((names, None) if all(names) else (None, ", ".join(parts)))
+        return result
+
+    @staticmethod
+    def _postgresql_notes(engine: sa.Engine, table_name: str, schema: Optional[str]) -> List[str]:
+        """Rules that generated rows may break, which only PostgreSQL has."""
+        if engine.dialect.name != "postgresql":
+            return []
+        name = engine.dialect.identifier_preparer.format_table(sa.table(table_name, schema=schema))
+        notes = []
+        with engine.connect() as conn:
+            if conn.execute(sa.text("SELECT relkind = 'p' FROM pg_class WHERE oid = to_regclass(:name)"),
+                            {"name": name}).scalar():
+                notes.append("it is partitioned, and rows outside its partitions will be refused")
+            if conn.execute(sa.text("SELECT count(*) FROM pg_constraint WHERE contype = 'x' "
+                                    "AND conrelid = to_regclass(:name)"), {"name": name}).scalar():
+                notes.append("its exclusion constraint is not taken into account")
+            checked = [row[0] for row in conn.execute(sa.text(
+                "SELECT DISTINCT a.attname FROM pg_attribute a JOIN pg_constraint k ON k.contypid = a.atttypid "
+                "WHERE a.attrelid = to_regclass(:name) AND k.contype = 'c' AND a.attnum > 0 ORDER BY 1"),
+                {"name": name})]
+            if checked:
+                notes.append(f"the CHECK rule of the domain used by {', '.join(checked)} is not taken into account")
+        return notes
 
     @staticmethod
     def _postgresql_types(engine: sa.Engine, table_name: str, schema: Optional[str]) -> Dict[str, str]:
@@ -422,6 +526,8 @@ class SchemaAnalyzer:
                 to_column=key.to_columns[0],
                 relationship_type="many_to_one",
                 strength=1.0,
+                # One null is enough to leave a whole reference out.
+                required=not {c.name for c in table.columns if c.nullable} & set(key.columns),
             )
             for table in tables for key in table.foreign_key_sets
         ]

@@ -4,7 +4,12 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from typing import Annotated, Any, Dict, List, Literal, Optional
 
 
-class DatabaseConnection(BaseModel):
+class RequestModel(BaseModel):
+    """Refuses unknown fields. Ignoring a misspelled metadata_only would read data that should not be read."""
+    model_config = ConfigDict(extra="forbid")
+
+
+class DatabaseConnection(RequestModel):
     """Database connection information."""
     model_config = ConfigDict(json_schema_extra={
         "examples": [{
@@ -27,7 +32,7 @@ class DatabaseConnection(BaseModel):
         return value
 
 
-class SchemaAnalysisRequest(BaseModel):
+class SchemaAnalysisRequest(RequestModel):
     """Request for schema analysis."""
     connection: DatabaseConnection
     metadata_only: bool = Field(False, description="Read structure only, never table contents")
@@ -59,7 +64,7 @@ class SchemaAnalysisResponse(BaseModel):
     analysis_metadata: Dict[str, Any]
 
 
-class GeneratorCreationRequest(BaseModel):
+class GeneratorCreationRequest(RequestModel):
     """Request for generator creation."""
     model_config = ConfigDict(json_schema_extra={
         "examples": [{
@@ -120,7 +125,7 @@ class TeamTemplatesResponse(BaseModel):
     contribution_guide: str
 
 
-class DataGenerationRequest(BaseModel):
+class DataGenerationRequest(RequestModel):
     """Request for test data generation."""
     model_config = ConfigDict(populate_by_name=True, json_schema_extra={
         "examples": [{
@@ -150,7 +155,7 @@ class DataGenerationResponse(BaseModel):
     data: Dict[str, Any] = Field(..., description="Rows per table: a list for json, text for csv and sql")
 
 
-class ContributionValidationRequest(BaseModel):
+class ContributionValidationRequest(RequestModel):
     """A generator or scenario to check."""
     model_config = ConfigDict(json_schema_extra={
         "examples": [{
@@ -182,7 +187,7 @@ class HealthCheckResponse(BaseModel):
     system_info: Dict[str, Any]
 
 
-class RapidDeploymentRequest(BaseModel):
+class RapidDeploymentRequest(RequestModel):
     """Request to analyze a schema and write generators for it."""
     model_config = ConfigDict(json_schema_extra={
         "examples": [{

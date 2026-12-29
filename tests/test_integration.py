@@ -4,7 +4,6 @@ import asyncio
 import pytest
 import tempfile
 from pathlib import Path
-from unittest.mock import MagicMock
 
 from test_data_workbench.core.models import SchemaInfo, Table, Column, EntityType
 from test_data_workbench.adaptation.schema_analyzer import SchemaAnalyzer

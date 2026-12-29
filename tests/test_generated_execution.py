@@ -1,19 +1,7 @@
-"""Execution-level tests for every generator template kind.
+"""Run generated code for each kind of table and look at the rows, with and without a seed.
 
-test_generator_factory.py only ever does ``compile(code, ..., "exec")`` on
-generated source, which checks the code is syntactically valid Python but
-never actually calls ``generate()``. That gap let a real bug ship: the
-type-based fallback in ``GeneratorFactory._get_column_generator`` emitted
-bare ``fake.xxx()`` expressions, but only the user/customer template
-defines a module-level ``fake = Faker()``. Every other template (product,
-order, review, generic) raised ``NameError: name 'fake' is not defined``
-the moment ``generate()`` ran on a column that fell through to the
-type-based mapping - which includes almost every integer/decimal/boolean/
-date column, i.e. nearly every real table.
-
-These tests exec the generated code for each template kind and actually
-call ``generate()``, with and without a seed, so a regression of this kind
-fails a test instead of shipping.
+Checking only that generated code compiles once let generators through that
+failed as soon as they ran.
 """
 
 from datetime import date, datetime

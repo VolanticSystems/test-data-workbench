@@ -5,6 +5,7 @@ columns, foreign keys, text lengths, allowed values and basic types. Not
 checked: CHECK constraints, triggers and anything else only the database knows.
 """
 
+import zlib
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -69,10 +70,8 @@ def check_constraints(schema: SchemaInfo, dataset: Dataset) -> ConstraintCheckRe
 
         for foreign_key in foreign_keys_of(table, schema):
             parents = dataset.get(foreign_key.to_table)
-            parent_table = schema.get_table(foreign_key.to_table)
-            if not parents or parent_table is None:
+            if not parents:
                 continue
-            parents = _with_generated_keys(parent_table, parents)
             known = {tuple(parent.get(c) for c in foreign_key.to_columns) for parent in parents}
             used = [tuple(row.get(c) for c in foreign_key.columns) for row in rows]
             wrong = sum(1 for value in used if None not in value and value not in known)
@@ -90,7 +89,9 @@ def _duplicates(rows: List[Dict[str, Any]], names: List[str], label: str) -> Opt
 
 
 def _hashable(value: Any) -> Any:
-    return tuple(value) if isinstance(value, list) else value
+    if isinstance(value, list):
+        return tuple(_hashable(item) for item in value)
+    return value.casefold() if isinstance(value, str) else value
 
 
 _PYTHON_TYPES = {
@@ -145,27 +146,36 @@ def run_generators(
         if not code:
             errors[table.name] = "no generator"
             continue
+        absent = [name for name in required_parents(table, schema) if not dataset.get(name)]
+        if absent and counts[table.name]:
+            errors[table.name] = f"needs rows of {', '.join(absent)} first"
+            continue
         try:
             namespace: Dict[str, Any] = {"__name__": "generated"}
             exec(compile(code, "<generated>", "exec"), namespace)
             generator = next(
                 value for name, value in namespace.items()
                 if isinstance(value, type) and name.endswith("Generator"))
-            rows = generator(reference_data=reference_data, seed=seed).generate(counts[table.name])
+            rows = generator(reference_data=reference_data, seed=seed_for(seed, table.name)).generate(counts[table.name])
         except Exception as error:
             errors[table.name] = str(error) or type(error).__name__
             continue
         dataset[table.name] = rows
-        reference_data[table.name] = _with_generated_keys(table, rows)
+        reference_data[table.name] = rows
     return dataset, errors
 
 
-def _with_generated_keys(table: Table, rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Add the numbers an empty table's identity column will assign, for children to refer to."""
-    identity = [column.name for column in table.primary_keys if column.generated]
-    if not identity:
-        return rows
-    return [{**row, **{name: number for name in identity}} for number, row in enumerate(rows, 1)]
+def required_parents(table: Table, schema: SchemaInfo) -> List[str]:
+    """Analyzed tables that must have rows before this one can."""
+    nullable = {column.name for column in table.columns if column.nullable}
+    return sorted({key.to_table for key in foreign_keys_of(table, schema)
+                   if key.to_table != table.name and key.to_table in schema.table_names
+                   and not nullable & set(key.columns)})
+
+
+def seed_for(seed: Optional[int], table_name: str) -> Optional[int]:
+    """A different seed for each table, so that tables do not repeat each other's values."""
+    return None if seed is None else zlib.crc32(f"{seed}:{table_name}".encode("utf-8"))
 
 
 def generate_sample_dataset(

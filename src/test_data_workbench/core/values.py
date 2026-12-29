@@ -11,7 +11,7 @@ the helpers ``self._datetime()`` and ``self._date()``.
 import re
 from typing import Optional
 
-from .models import Column
+from .models import Column, ConstraintType
 from .naming import name_expression, words
 
 _KINDS_BY_NAME = [
@@ -26,7 +26,7 @@ _KINDS_BY_NAME = [
     (r"^(numeric|decimal)", "numeric"),
     (r"^(real|float|double)", "float"),
     (r"^(uuid|uniqueidentifier)", "uuid"),
-    (r"^json", "json"),
+    (r"^jsonb?$", "json"),
     (r"^(bytea|blob|binary|varbinary|longblob)", "binary"),
     (r"^(inet)\b", "inet"),
     (r"^(cidr)\b", "cidr"),
@@ -80,6 +80,37 @@ def is_supported(column: Column) -> bool:
     return bool(column.enum_values) or kind_of(column) in _BUILDERS
 
 
+def value_count(column: Column) -> Optional[int]:
+    """Roughly how many different values the expression can give, if that is a small number."""
+    if column.enum_values:
+        return len(column.enum_values)
+    kind = kind_of(column)
+    if kind == "boolean":
+        return 2
+    if kind == "integer":
+        match = re.search(r"randint\((\d+), (\d+)\)", value_expression(column))
+        return int(match.group(2)) - int(match.group(1)) + 1
+    if kind == "bit":
+        return 2 ** min(length_of(column) or 1, 30)
+    if kind == "date":
+        return 1500
+    if kind == "string":
+        expression = value_expression(column)
+        choices = re.search(r"choice\(\((.*)\)\)", expression)
+        if choices:
+            return choices.group(1).count(",") + 1
+        for call, count in (("country_code", 190), ("currency_code", 150), ("language_code", 60),
+                            ("state_abbr", 50), ("country()", 190), ("state()", 50), ("color_name", 130)):
+            if call in expression:
+                return count
+        limit = length_of(column)
+        if limit is not None and limit < 5:
+            return 26 ** limit
+    if kind == "numeric" and column.precision is not None and column.precision <= 5:
+        return 10 ** column.precision
+    return None if is_supported(column) else 500
+
+
 # -- numbers -----------------------------------------------------------------
 
 def _integer(column: Column, table_name: str) -> str:
@@ -94,9 +125,23 @@ def _integer(column: Column, table_name: str) -> str:
         return "self.rng.randint(1, 10)"
     if named & {"percent", "percentage", "pct"}:
         return "self.rng.randint(0, 100)"
-    # Fits the smallest integer type that databases commonly have, TINYINT.
-    high = 100 if re.match(r"^tiny", column.data_type, re.IGNORECASE) else 1000
-    return f"self.rng.randint(1, {high})"
+    if _is_unique(column):
+        return f"self.rng.randint(1, {integer_limit(column)})"
+    return f"self.rng.randint(1, {min(1000, integer_limit(column))})"
+
+
+def _is_unique(column: Column) -> bool:
+    return ConstraintType.UNIQUE in column.constraints or column.is_primary_key
+
+
+def integer_limit(column: Column) -> int:
+    """The largest value that is safe for the column's integer type."""
+    declared = column.data_type.lower()
+    if declared.startswith("tiny"):
+        return 100
+    if declared.startswith(("smallint", "smallserial", "int2")):
+        return 32_000
+    return 1_000_000_000
 
 
 def _numeric(column: Column, table_name: str) -> str:
@@ -176,6 +221,10 @@ def temporal_kind(column_name: str) -> Optional[str]:
 def _string(column: Column, table_name: str) -> str:
     limit = length_of(column)
     expression, longest = _text(column, table_name, limit)
+    if "self.rng.choice(" in expression and _is_unique(column):
+        # A handful of values would run out.
+        longest = min(limit or 50, 50)
+        expression = f"self.fake.text(max_nb_chars={longest})" if longest >= 5 else f"self.fake.lexify('{'?' * longest}')"
     if limit is not None and (longest is None or longest > limit):
         return f"{_group(expression)}[:{limit}].strip()"
     return expression
@@ -212,7 +261,11 @@ def _text(column: Column, table_name: str, limit: Optional[int]):
 
     if "email" in named or "mail" in named:
         if limit is not None and limit < 40:
-            return ("self.fake.bothify('?????###@x.io')", 13) if limit >= 13 else (f"self.fake.lexify('{'?' * limit}')", limit)
+            # .test is reserved, so these can never be anyone's address.
+            letters = min(limit - 7, 12)
+            if letters >= 1:
+                return f"self.fake.lexify('{'?' * letters}@a.test').lower()", letters + 7
+            return f"self.fake.lexify('{'?' * limit}')", limit
         return "self.fake.email()", None
     if named & {"phone", "mobile", "telephone", "fax", "cell"}:
         return "self.fake.numerify('###-###-####')", 12

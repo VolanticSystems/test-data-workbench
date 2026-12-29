@@ -47,7 +47,8 @@ class Column:
     scale: Optional[int] = None
     enum_values: List[str] = field(default_factory=list)
     item: Optional["Column"] = None  # element type of an array
-    generated: bool = False  # filled in by the database, so rows must leave it out
+    generated: bool = False  # computed by the database, so rows must leave it out
+    identity_always: bool = False  # numbered by the database unless told otherwise
     
     @property
     def is_primary_key(self) -> bool:
@@ -75,6 +76,7 @@ class Relationship:
     to_column: str
     relationship_type: str  # "one_to_one", "one_to_many", "many_to_many"
     strength: float = 1.0  # Confidence score 0-1
+    required: bool = True  # False when the reference may be null
 
 
 @dataclass
@@ -88,6 +90,8 @@ class Table:
     foreign_key_sets: List[ForeignKey] = field(default_factory=list)
     unique_sets: List[List[str]] = field(default_factory=list)
     check_constraints: int = 0
+    # Rules of the database that generated rows may break, in words.
+    notes: List[str] = field(default_factory=list)
 
     @property
     def primary_keys(self) -> List[Column]:
@@ -185,16 +189,13 @@ class ScenarioConfig:
 class AdaptationResult:
     """Results from rapid adaptation workflow."""
     schema_info: SchemaInfo
-    generated_code: Dict[str, str]  # filename -> code content
+    generated_code: Dict[str, str]  # table name -> code content
     config_files: Dict[str, str]    # filename -> config content
     templates: Dict[str, str]       # template_type -> template content
     analysis_time: float
     success: bool
     errors: List[str] = field(default_factory=list)
-    # One-line summary from the post-generation constraint check (see
-    # adaptation.constraint_check), e.g. "Constraint check: 12 checks
-    # passed". None when the check couldn't run (e.g. empty schema) or
-    # was skipped after a best-effort failure.
+    # For example "Constraint check: 12 checks passed".
     constraint_check_summary: Optional[str] = None
     # What the check found wrong, and anything the user should look at.
     violations: List[str] = field(default_factory=list)

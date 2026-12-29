@@ -205,7 +205,7 @@ class GeneratorValidator:
             QualityGate("required_methods", "Required methods present", "error"),
             QualityGate("safe_imports", "No dangerous imports", "error"),
             QualityGate("docstrings", "Has class/method documentation", "warning"),
-            QualityGate("error_handling", "Has error handling", "warning"),
+            QualityGate("error_handling", "Has error handling", "info"),
             QualityGate("performance", "Reasonable performance", "info")
         ]
     

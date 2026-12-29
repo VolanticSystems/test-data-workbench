@@ -352,8 +352,8 @@ class TestDeterministicSeeding:
         out_a = tmp_path / "outA"
         out_b = tmp_path / "outB"
 
-        exit_a = main(["deploy", demo_db_conn, "--output", str(out_a), "--seed", "42"])
-        exit_b = main(["deploy", demo_db_conn, "--output", str(out_b), "--seed", "42"])
+        exit_a = main(["deploy", demo_db_conn, "--output", str(out_a)])
+        exit_b = main(["deploy", demo_db_conn, "--output", str(out_b)])
 
         assert exit_a == 0
         assert exit_b == 0
@@ -392,7 +392,7 @@ class TestDeterministicSeeding:
         """A generated generator class, instantiated twice with the same seed,
         must produce identical records - the core reproducibility guarantee."""
         out_dir = tmp_path / "generated"
-        main(["deploy", demo_db_conn, "--output", str(out_dir), "--seed", "42"])
+        main(["deploy", demo_db_conn, "--output", str(out_dir)])
 
         users_file = out_dir / "generators" / "users.py"
         assert users_file.exists()
@@ -412,7 +412,7 @@ class TestDeterministicSeeding:
     def test_generated_generator_different_seeds_diverge(self, demo_db_conn, tmp_path):
         """Sanity check that seeding actually changes output (not a no-op)."""
         out_dir = tmp_path / "generated"
-        main(["deploy", demo_db_conn, "--output", str(out_dir), "--seed", "42"])
+        main(["deploy", demo_db_conn, "--output", str(out_dir)])
 
         users_file = out_dir / "generators" / "users.py"
         spec = importlib.util.spec_from_file_location("generated_users2", users_file)

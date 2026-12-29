@@ -1,11 +1,4 @@
-"""Shared helper for deterministic, reproducible generation.
-
-Both ``tdw deploy`` and ``tdw demo`` accept an optional ``--seed`` flag.
-When given, this is called once at CLI entry - before any schema
-analysis, database population, or code generation happens - so every
-downstream call into Python's ``random`` module or Faker draws from the
-same deterministic state.
-"""
+"""Seed the demo database, so that ``tdw demo --seed`` builds the same one every time."""
 
 from __future__ import annotations
 

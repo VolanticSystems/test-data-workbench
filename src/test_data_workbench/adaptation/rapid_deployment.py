@@ -7,13 +7,14 @@ from pathlib import Path
 from typing import Dict, Optional
 
 from .config_builder import ConfigurationBuilder
-from .constraint_check import check_constraints, run_generators
+from .constraint_check import check_constraints, required_parents, run_generators
 from .generator_factory import GeneratorFactory, GeneratorSet
 from .schema_analyzer import SchemaAnalyzer, SchemaDiscoveryError, discovery_problem
 from test_data_workbench.core.models import AdaptationResult, SchemaInfo
 from test_data_workbench.core.template_generator import TeamTemplateGenerator
 
-SAMPLE_SIZE = 20
+# Large enough to run into unique keys that are too small, small enough to be quick.
+CHECKED_SCENARIO = "small_store"
 
 
 class RapidAdapter:
@@ -90,7 +91,7 @@ class RapidAdapter:
     @staticmethod
     def _check(schema_info: SchemaInfo, created: GeneratorSet):
         """Run every generator and check the rows. Returns a summary and what is wrong."""
-        counts = {table.name: SAMPLE_SIZE for table in schema_info.tables}
+        counts = ConfigurationBuilder().create_scenario_templates(schema_info)[CHECKED_SCENARIO].entities
         dataset, errors = run_generators(schema_info, created.generators, counts, seed=0)
         result = check_constraints(schema_info, dataset)
         for table, reason in errors.items():
@@ -107,7 +108,8 @@ class RapidAdapter:
 
         ordered = GeneratorFactory.sort_by_dependencies(schema_info.tables, schema_info.relationships)
         templates = {
-            "generate.py": texts.create_runner(schema_info, ordered),
+            "generate.py": texts.create_runner(
+                schema_info, ordered, {t.name: required_parents(t, schema_info) for t in schema_info.tables}),
             "README.md": texts.create_readme_template(schema_info),
             "CONTRIBUTING.md": texts.create_contribution_template(),
         }

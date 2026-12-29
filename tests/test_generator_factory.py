@@ -9,7 +9,7 @@ from test_data_workbench.adaptation.config_builder import ConfigurationBuilder
 from test_data_workbench.adaptation.constraint_check import check_constraints, run_generators
 from test_data_workbench.adaptation.generator_factory import GeneratorFactory
 from test_data_workbench.core.identifiers import markdown_code, module_name, module_names
-from test_data_workbench.core.models import Column, ConstraintType, ForeignKey, Relationship, SchemaInfo, Table
+from test_data_workbench.core.models import Column, ConstraintType, EntityType, ForeignKey, Relationship, SchemaInfo, Table
 from test_data_workbench.core.template_generator import TeamTemplateGenerator
 from test_data_workbench.core.values import kind_of, value_expression
 
@@ -67,6 +67,17 @@ class TestOrder:
     def test_cycles_and_unknown_tables_end(self):
         assert sorted(self.sort(["a", "b"], [("a", "b"), ("b", "a"), ("a", "a"), ("a", "elsewhere")])) == ["a", "b"]
 
+    def test_a_cycle_is_broken_where_null_is_allowed(self):
+        tables = [Table(n, [Column("id", "integer")]) for n in ("downstream", "a", "b", "c")]
+        relationships = [
+            Relationship("downstream", "a", "x", "id", "many_to_one", required=False),
+            Relationship("a", "b", "x", "id", "many_to_one"),
+            Relationship("b", "c", "x", "id", "many_to_one", required=False),
+            Relationship("c", "a", "x", "id", "many_to_one"),
+        ]
+        assert [t.name for t in GeneratorFactory.sort_by_dependencies(tables, relationships)] == \
+            ["b", "a", "downstream", "c"]
+
     def test_long_chains(self):
         names = [f"t{i}" for i in range(3000)]
         assert self.sort(names, list(zip(names, names[1:]))) == names[::-1]
@@ -76,7 +87,7 @@ class TestIdentifiers:
 
     @pytest.mark.parametrize("name, expected", [
         ("users", "users"), ("OrderItems", "order_items"), ("Line Items", "line_items"), ("2fa", "t_2fa"),
-        ("class", "class_"), ("con", "con_"), ("../../x", "x"), ("日本", "table"), ("", "table"),
+        ("class", "class_"), ("con", "con_"), ("calendar", "calendar_"), ("../../x", "x"), ("日本", "table"), ("", "table"),
         ("café", "cafe"), ("a" * 300, "a" * 80),
     ])
     def test_module_name(self, name, expected):
@@ -171,6 +182,18 @@ KNOWN = (655, 111.33, "2022-05-04T11:40:21")
 
 
 class TestSupportingFiles:
+
+    def test_one_to_one_tables_do_not_outnumber_their_parents(self):
+        users = Table("users", [Column("id", "integer", constraints=PK, nullable=False)])
+        things = Table("things", [Column("user_id", "integer", constraints=PK, nullable=False)],
+                       foreign_key_sets=[ForeignKey(["user_id"], "users", ["id"])])
+        flags = Table("flags", [Column("flag", "boolean", constraints=PK, nullable=False)])
+        users.entity_type = EntityType.USER
+        things.entity_type = EntityType.ORDER
+        for scenario in ConfigurationBuilder().create_scenario_templates(
+                SchemaInfo("d", [things, users, flags], [], [])).values():
+            assert scenario.entities["things"] <= scenario.entities["users"]
+            assert scenario.entities["flags"] <= 2
 
     def test_every_table_is_in_every_scenario(self, demo_schema):
         demo_schema.tables.append(Table("mystery", [Column("id", "integer")]))

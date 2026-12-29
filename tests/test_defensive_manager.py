@@ -1,7 +1,6 @@
 """Tests for core.defensive_manager."""
 
 import pytest
-from unittest.mock import MagicMock
 
 from test_data_workbench.core.defensive_manager import (
     DefensiveGeneratorManager, GeneratorResult, GeneratorInfo,

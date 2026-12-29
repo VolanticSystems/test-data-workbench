@@ -16,7 +16,6 @@ from rich.table import Table
 from test_data_workbench.adaptation.rapid_deployment import RapidAdapter
 from test_data_workbench.core.models import AdaptationResult
 
-from ._seeding import seed_generation
 from .analyze import print_skipped_tables, shown
 
 console = Console()
@@ -37,10 +36,6 @@ def add_subparser(subparsers: "argparse._SubParsersAction") -> argparse.Argument
         help="Target time in seconds for the deployment phases (default: 90)",
     )
     parser.add_argument(
-        "--seed", type=int, default=None,
-        help="Seed Python's random and Faker for deterministic, reproducible output",
-    )
-    parser.add_argument(
         "--metadata-only",
         action="store_true",
         help=(
@@ -56,30 +51,30 @@ def add_subparser(subparsers: "argparse._SubParsersAction") -> argparse.Argument
 
 
 def _run(args: argparse.Namespace) -> int:
-    seed_generation(args.seed)
-    success = asyncio.run(deploy(args.connection, args.output, args.target_time, args.metadata_only,
+    return asyncio.run(deploy(args.connection, args.output, args.target_time, args.metadata_only,
                                  args.schema, args.force))
-    return 0 if success else 1
 
 
-def _print_list(title: str, items: list, limit: int = 10) -> None:
+def _print_list(title: str, items: list) -> None:
     if not items:
         return
     console.print(f"\n[bold yellow]{title}:[/bold yellow]")
-    for item in items[:limit]:
+    for item in items:
         console.print(f"  - {shown(item)}")
-    if len(items) > limit:
-        console.print(f"  and {len(items) - limit} more")
 
 
 async def deploy(connection_string: str, output_dir: str, target_time: int = 90,
-                  metadata_only: bool = False, schema: Optional[str] = None, force: bool = False) -> bool:
-    """Run the full analyze -> generate -> template pipeline with live progress."""
+                  metadata_only: bool = False, schema: Optional[str] = None, force: bool = False) -> int:
+    """Run the whole pipeline with live progress.
+
+    Returns the exit code: 0, 1 if nothing was written, or 2 if files were
+    written but some rows would break the rules of the database.
+    """
 
     mode_line = "\n[yellow]Mode:[/yellow] metadata-only (no row data accessed)" if metadata_only else ""
     console.print(Panel(
         f"[yellow]Target time:[/yellow] {target_time}s\n"
-        f"[cyan]Output directory:[/cyan] {output_dir}"
+        f"[cyan]Output directory:[/cyan] {escape(output_dir)}"
         f"{mode_line}",
         title="Deployment",
     ))
@@ -147,7 +142,7 @@ async def deploy(connection_string: str, output_dir: str, target_time: int = 90,
                 title="Deployment failed",
                 border_style="red",
             ))
-            return False
+            return 1
 
     if result.success:
         status_word = "within" if total_time <= target_time else "over"
@@ -171,7 +166,7 @@ async def deploy(connection_string: str, output_dir: str, target_time: int = 90,
         console.print(f"1. Generate linked data for all tables: [cyan]python {escape(output_dir)}/generate.py[/cyan]")
         console.print(f"2. Check a generator after editing it: [cyan]tdw validate {escape(output_dir)}/generators/<file>.py[/cyan]")
 
-        return True
+        return 2 if result.violations else 0
 
     console.print(Panel(
         f"[bold red]Deployment failed[/bold red]\n"
@@ -185,4 +180,4 @@ async def deploy(connection_string: str, output_dir: str, target_time: int = 90,
         for error in result.errors:
             console.print(f"  - {shown(error)}")
 
-    return False
+    return 1

@@ -21,7 +21,7 @@ from ..models import (
 from test_data_workbench.adaptation.config_builder import ConfigurationBuilder, one_to_one_parents
 from test_data_workbench.adaptation.constraint_check import check_constraints, run_generators
 from test_data_workbench.adaptation.generator_factory import GeneratorFactory
-from test_data_workbench.core.models import SchemaInfo
+from test_data_workbench.core.models import SchemaInfo, Table
 from test_data_workbench.core.template_generator import TeamTemplateGenerator
 
 router = APIRouter()
@@ -118,6 +118,7 @@ def generate_test_data(request: DataGenerationRequest):
         results = {table: table not in checked.tables_with_violations for table in dataset}
 
     postgresql = schema.analysis_metadata.get("dialect") == "postgresql"
+    database_schema = schema.analysis_metadata.get("schema")
     render = _FORMATS[request.format]
     return DataGenerationResponse(
         success=not errors,
@@ -125,7 +126,7 @@ def generate_test_data(request: DataGenerationRequest):
         generation_time=time.perf_counter() - started,
         validation_results=results,
         errors=errors,
-        data={table: render(table, rows, postgresql) for table, rows in dataset.items()},
+        data={table: render(schema.get_table(table), rows, postgresql, database_schema) for table, rows in dataset.items()},
     )
 
 
@@ -168,7 +169,7 @@ def _with_parents(schema: SchemaInfo, counts: Dict[str, int]) -> Dict[str, int]:
     return counts
 
 
-def _as_json(table: str, rows: List[Dict[str, Any]], postgresql: bool) -> List[Dict[str, Any]]:
+def _as_json(table: Table, rows: List[Dict[str, Any]], postgresql: bool, schema: Optional[str]) -> List[Dict[str, Any]]:
     return [
         {name: base64.b64encode(value).decode("ascii") if isinstance(value, bytes) else value
          for name, value in row.items()}
@@ -176,7 +177,7 @@ def _as_json(table: str, rows: List[Dict[str, Any]], postgresql: bool) -> List[D
     ]
 
 
-def _as_csv(table: str, rows: List[Dict[str, Any]], postgresql: bool) -> str:
+def _as_csv(table: Table, rows: List[Dict[str, Any]], postgresql: bool, schema: Optional[str]) -> str:
     buffer = io.StringIO()
     writer = csv.DictWriter(buffer, fieldnames=list(rows[0]) if rows else [], lineterminator="\n")
     writer.writeheader()
@@ -184,13 +185,16 @@ def _as_csv(table: str, rows: List[Dict[str, Any]], postgresql: bool) -> str:
     return buffer.getvalue()
 
 
-def _as_sql(table: str, rows: List[Dict[str, Any]], postgresql: bool) -> str:
+def _as_sql(table: Table, rows: List[Dict[str, Any]], postgresql: bool, schema: Optional[str]) -> str:
     def name(identifier: str) -> str:
         return '"' + identifier.replace('"', '""') + '"'
 
+    override = "OVERRIDING SYSTEM VALUE " if any(c.identity_always for c in table.columns) else ""
+    target = f"{name(schema)}.{name(table.name)}" if schema else name(table.name)
     return "".join(
-        f"INSERT INTO {name(table)} ({', '.join(name(c) for c in row)}) "
-        f"VALUES ({', '.join(_sql_value(v, postgresql) for v in row.values())});\n"
+        f"INSERT INTO {target} ({', '.join(name(c) for c in row)}) "
+        f"{override}VALUES ({', '.join(_sql_value(v, postgresql) for v in row.values())});\n"
+        if row else f"INSERT INTO {target} DEFAULT VALUES;\n"
         for row in rows
     )
 

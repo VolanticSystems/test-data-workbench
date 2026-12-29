@@ -163,8 +163,8 @@ class TestPostgresIntegration:
         assert ("categories", "categories") in relationship_pairs  # self-referential FK
 
         # -- deploy -------------------------------------------------------
-        success = await deploy(TDW_TEST_POSTGRES_URL, tmp_deploy_dir, target_time=90)
-        assert success
+        exit_code = await deploy(TDW_TEST_POSTGRES_URL, tmp_deploy_dir, target_time=90)
+        assert exit_code == 0
 
         generators_dir = Path(tmp_deploy_dir) / "generators"
         assert generators_dir.is_dir()

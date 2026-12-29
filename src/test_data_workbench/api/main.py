@@ -51,15 +51,35 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+ALLOWED_ORIGINS = ["http://localhost:3000", "http://localhost:8080"]
+MAX_BODY = 5_000_000
+
 # Browser front ends running on this machine.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://localhost:8080"],
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
-app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", *_extra_hosts])
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=[
+    "127.0.0.1", "localhost",
+    # Starlette cuts the host at the first colon, so this is every IPv6 address.
+    # An address, unlike a name, cannot be pointed here by someone else.
+    "[", *_extra_hosts])
+
+
+@app.middleware("http")
+async def refuse_unwanted(request, call_next):
+    """Stop web pages elsewhere from sending requests here, and oversized bodies."""
+    origin = request.headers.get("origin")
+    own = f"{request.url.scheme}://{request.headers.get('host', '')}"
+    if origin and origin not in (*ALLOWED_ORIGINS, own):
+        return JSONResponse(status_code=403, content={"error": "Requests from this origin are not accepted"})
+    length = request.headers.get("content-length", "0")
+    if "transfer-encoding" in request.headers or not length.isdigit() or int(length) > MAX_BODY:
+        return JSONResponse(status_code=413, content={"error": f"Send at most {MAX_BODY} bytes, with a length"})
+    return await call_next(request)
 
 
 @app.middleware("http")

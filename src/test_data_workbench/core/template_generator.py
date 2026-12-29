@@ -6,7 +6,7 @@ from jinja2 import Template
 
 from .identifiers import class_name, markdown_code, module_name, module_names
 from .models import Column, ConstraintType, SchemaInfo, Table
-from .values import value_expression
+from .values import kind_of, value_expression
 
 _STARTER = Template('''\
 """Starting point for a generator you write yourself ({{ level }}).
@@ -104,8 +104,11 @@ python generate.py --scenario testing --format json --seed 42
 ```
 
 This runs every generator, parent tables first, so that foreign keys refer to
-rows that exist, and writes one file per table to `data/`. Formats are `json`,
-`csv` and `sql`. The same seed gives the same data.
+rows that exist, and writes one file per table to `data/json/`. Formats are
+`json`, `csv` and `sql`. The same seed gives the same data.
+
+Load the files in name order, into tables that are empty: keys count from 1, so
+they would collide with rows that are already there.
 
 ## Generate one table
 
@@ -169,6 +172,8 @@ import argparse
 import csv
 import importlib
 import json
+import sys
+import zlib
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -179,36 +184,52 @@ HERE = Path(__file__).resolve().parent
 # (table, module, class), parents before the tables that refer to them.
 ORDER = {{ order }}
 
-# Key columns that the database numbers itself. They are left out of the data,
-# and assumed to count from 1 when other tables refer to them.
-NUMBERED_BY_DATABASE = {{ identity }}
+# Tables with a column that PostgreSQL numbers itself, unless told to use ours.
+IDENTITY = {{ identity }}
 
-ARRAY_AS_BRACES = {{ postgresql }}
+# The key column that counts 1, 2, 3, for tables that have one.
+SEQUENCE = {{ sequence }}
+
+# Tables that must have rows before the named one can.
+REQUIRED = {{ required }}
+
+POSTGRESQL = {{ postgresql }}
+SCHEMA = {{ schema }}
 
 
 def generate(counts, seed=None):
-    """Return {table: rows} for the tables in counts."""
-    data, reference = {}, {}
+    """Return ({table: rows}, {table: reason it has none}) for the tables in counts."""
+    data, reference, problems = {}, {}, {}
     for table, module, class_name in ORDER:
-        if table not in counts:
+        count = counts.get(table, 0)
+        if not count:
             continue
-        generator = getattr(importlib.import_module(f"generators.{module}"), class_name)
-        data[table] = generator(reference_data=reference, seed=seed).generate(counts[table])
-        numbered = NUMBERED_BY_DATABASE.get(table, [])
-        reference[table] = [{**row, **{c: n for c in numbered}} for n, row in enumerate(data[table], 1)]
-    return data
+        absent = [parent for parent in REQUIRED.get(table, []) if not data.get(parent)]
+        if absent:
+            problems[table] = f"needs rows of {', '.join(absent)}"
+            continue
+        # A seed of its own, so that tables do not repeat each other's values.
+        own_seed = None if seed is None else zlib.crc32(f"{seed}:{table}".encode("utf-8"))
+        try:
+            generator = getattr(importlib.import_module(f"generators.{module}"), class_name)
+            data[table] = generator(reference_data=reference, seed=own_seed).generate(count)
+        except Exception as error:
+            problems[table] = f"{type(error).__name__}: {error}"
+            continue
+        reference[table] = data[table]
+    return data, problems
 
 
 def as_text(value):
     """A value as the text a database accepts for it."""
     if isinstance(value, bytes):
-        return ("\\\\x" if ARRAY_AS_BRACES else "") + value.hex()
+        return ("\\\\x" if POSTGRESQL else "") + value.hex()
     if isinstance(value, datetime):
         return value.isoformat(sep=" ")
     if isinstance(value, (date, timedelta)):
         return str(value)
     if isinstance(value, list):
-        if not ARRAY_AS_BRACES:
+        if not POSTGRESQL:
             return json.dumps(value, default=as_text)
         quoted = ('"' + str(as_text(v)).replace("\\\\", "\\\\\\\\").replace('"', '\\\\"') + '"' for v in value)
         return "{" + ",".join(quoted) + "}"
@@ -222,7 +243,7 @@ def sql_literal(value):
         return "TRUE" if value else "FALSE"
     if isinstance(value, (int, float)):
         return str(value)
-    if isinstance(value, bytes) and not ARRAY_AS_BRACES:
+    if isinstance(value, bytes) and not POSTGRESQL:
         return f"X'{value.hex()}'"
     return "'" + str(as_text(value)).replace("'", "''") + "'"
 
@@ -240,17 +261,27 @@ def write(path, table, rows, file_format):
             writer.writeheader()
             writer.writerows({k: as_text(v) for k, v in row.items()} for row in rows)
         else:
+            target = f"{quote(SCHEMA)}.{quote(table)}" if SCHEMA else quote(table)
             for row in rows:
+                if not row:
+                    file.write(f"INSERT INTO {target} DEFAULT VALUES;\\n")
+                    continue
                 columns = ", ".join(quote(c) for c in row)
                 values = ", ".join(sql_literal(v) for v in row.values())
-                file.write(f"INSERT INTO {quote(table)} ({columns}) VALUES ({values});\\n")
+                override = "OVERRIDING SYSTEM VALUE " if table in IDENTITY else ""
+                file.write(f"INSERT INTO {target} ({columns}) {override}VALUES ({values});\\n")
+            if POSTGRESQL and rows and table in SEQUENCE:
+                # So that the next row the database numbers itself does not collide.
+                last = max(row[SEQUENCE[table]] for row in rows)
+                file.write(f"SELECT setval(pg_get_serial_sequence({sql_literal(target)}, "
+                           f"{sql_literal(SEQUENCE[table])}), {last});\\n")
 
 
 def main():
     parser = argparse.ArgumentParser(description="Generate linked data for every table.")
     parser.add_argument("--scenario", default="testing", help="name of a file in scenarios/ (default: testing)")
     parser.add_argument("--format", choices=["json", "csv", "sql"], default="json")
-    parser.add_argument("--output", type=Path, default=HERE / "data")
+    parser.add_argument("--output", type=Path, help="directory to write to (default: data/FORMAT here)")
     parser.add_argument("--seed", type=int, help="the same seed gives the same data")
     args = parser.parse_args()
 
@@ -258,20 +289,30 @@ def main():
     if not scenario.is_file():
         parser.error(f"no such scenario: {scenario}")
     counts = yaml.safe_load(scenario.read_text(encoding="utf-8"))["entities"]
+    known = {table for table, _, _ in ORDER}
+    for table, count in counts.items():
+        if table not in known:
+            parser.error(f"{scenario.name}: there is no table {table!r}")
+        if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+            parser.error(f"{scenario.name}: the count for {table!r} must be a whole number, not {count!r}")
 
-    data = generate(counts, args.seed)
-    args.output.mkdir(parents=True, exist_ok=True)
+    data, problems = generate(counts, args.seed)
+    output = args.output or HERE / "data" / args.format
+    output.mkdir(parents=True, exist_ok=True)
     # Numbered, so that loading the files in name order loads parents first.
     position = 0
     for table, module, _ in ORDER:
         if table in data:
             position += 1
-            write(args.output / f"{position:03d}_{module}", table, data[table], args.format)
-    print(f"{sum(len(rows) for rows in data.values())} rows for {len(data)} tables in {args.output}")
+            write(output / f"{position:03d}_{module}", table, data[table], args.format)
+    print(f"{sum(len(rows) for rows in data.values())} rows for {len(data)} tables in {output}")
+    for table, reason in problems.items():
+        print(f"No rows for {table!a}: {reason}", file=sys.stderr)
+    return 1 if problems else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
 ''')
 
 
@@ -346,13 +387,22 @@ class TeamTemplateGenerator:
             first=tables[0] if tables else {"module": "table", "class_name": "Table"},
         ) + "\n"
 
-    def create_runner(self, schema_info: SchemaInfo, ordered: List[Table]) -> str:
+    def create_runner(self, schema_info: SchemaInfo, ordered: List[Table],
+                      required: Dict[str, List[str]]) -> str:
         """The generate.py script for the output directory."""
         modules = module_names(table.name for table in schema_info.tables)
         order = [(t.name, modules[t.name], f"{class_name(modules[t.name])}Generator") for t in ordered]
-        identity = {t.name: [c.name for c in t.primary_keys if c.generated] for t in ordered}
+        references = {t.name: {c for key in t.foreign_key_sets for c in key.columns} for t in ordered}
+        sequence = {}
+        for t in ordered:
+            for c in t.primary_keys:
+                if kind_of(c) == "integer" and c.name not in references[t.name]:
+                    sequence.setdefault(t.name, c.name)
         return _RUNNER.render(
             order="[\n" + "".join(f"    {entry!r},\n" for entry in order) + "]",
-            identity=repr({name: columns for name, columns in identity.items() if columns}),
+            identity=repr([t.name for t in ordered if any(c.identity_always for c in t.columns)]),
+            sequence=repr(sequence),
+            required=repr({name: parents for name, parents in required.items() if parents}),
+            schema=repr(schema_info.analysis_metadata.get("schema")),
             postgresql=repr(schema_info.analysis_metadata.get("dialect") == "postgresql"),
         ) + "\n"

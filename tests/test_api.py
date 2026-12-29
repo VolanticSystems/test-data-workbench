@@ -90,7 +90,6 @@ class TestSchemaEndpoints:
                 "connection_string": "demo://test",
                 "timeout": 10,
             },
-            "rapid_mode": True,
         })
         assert response.status_code == 200
         data = response.json()

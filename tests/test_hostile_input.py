@@ -177,7 +177,7 @@ class TestValidateDoesNotRunCode:
         conn.close()
         out = tmp_path / "out"
         assert main(["deploy", connection_string_for(path), "--output", str(out)]) == 0
-        assert main(["validate", str(out), "--check-all", "--run"]) == 0
+        assert main(["validate", str(out), "--check-all", "--run", "--strict"]) == 0
 
 
 class TestPasswords:
@@ -203,11 +203,44 @@ class TestPasswords:
         assert "Hunter2" not in shown + caplog.text
 
 
+    def test_masked_in_driver_messages(self):
+        from test_data_workbench.adaptation.schema_analyzer import _describe_error
+        url = "postgresql://admin:Hunter2secret@127.0.0.1/x"
+        assert _describe_error(RuntimeError("bad Hunter2secret here"), url) == "bad *** here"
+        assert _describe_error(RuntimeError("port closed"), "postgresql://u:p@127.0.0.1/x") == "port closed"
+
+
+def test_files_stay_inside_the_output_directory(tmp_path):
+    import asyncio
+    from test_data_workbench.adaptation.rapid_deployment import RapidAdapter
+    with pytest.raises(ValueError, match="outside"):
+        asyncio.run(RapidAdapter._write_files(tmp_path / "out", {"ok.txt": "", "../bad.txt": ""}))
+    assert list(tmp_path.iterdir()) == []
+
+
 class TestApiLimits:
 
     def test_answers_only_to_local_names(self, client):
         assert client.get("/health").status_code == 200
         assert client.get("/health", headers={"Host": "attacker.example"}).status_code == 400
+
+    def test_answers_over_ipv6(self, client):
+        assert client.get("/health", headers={"Host": "[::1]:8000"}).status_code == 200
+
+    def test_web_pages_elsewhere_cannot_send_requests(self, client):
+        path = "/v4/schema/analyze/cache"
+        assert client.delete(path, headers={"Origin": "https://attacker.example"}).status_code == 403
+        assert client.delete(path, headers={"Origin": "http://localhost:3000"}).status_code == 200
+        assert client.delete(path, headers={"Origin": "http://localhost"}).status_code == 200
+
+    def test_oversized_bodies_are_refused(self, client):
+        assert client.post("/v4/schema/analyze", content=b"x" * 5_000_001).status_code == 413
+
+    def test_misspelled_options_are_refused(self, client):
+        response = client.post("/v4/schema/analyze", json={
+            "connection": {"connection_string": "sqlite:///x.db"}, "metadata_onyl": True})
+        assert response.status_code == 422
+        assert "metadata_onyl" in response.text
 
     @pytest.mark.parametrize("host", ["0.0.0.0", "192.0.2.1", "example.com"])
     def test_will_not_listen_remotely_by_accident(self, host, monkeypatch):

@@ -4,7 +4,7 @@
 [![Docs](https://github.com/VolanticSystems/test-data-workbench/actions/workflows/docs.yml/badge.svg)](https://volanticsystems.github.io/test-data-workbench/)
 ![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)
 ![License](https://img.shields.io/badge/license-Apache--2.0-green)
-![Tests](https://img.shields.io/badge/tests-471%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-501%20passing-brightgreen)
 
 Point it at a database. Get realistic, relationally intact test data back.
 
@@ -93,7 +93,7 @@ graph TB
 - **Constraint Check** runs every generator once and checks the rows against the schema.
 - **Validators** check the structure of a generator without running it.
 
-The constraint check covers primary and unique keys, required columns, foreign keys, text lengths and allowed values. Deploy prints what it finds, by table and column.
+The constraint check covers primary and unique keys, required columns, foreign keys, text lengths and allowed values. Deploy prints what it finds, by table and column, and exits with code 2 if some rows would be refused.
 
 ## Data access and privacy
 
@@ -120,13 +120,15 @@ Known limits, stated plainly:
 - Entity classification is heuristic. Unrecognized tables still generate, just more plainly (see the fallback ladder).
 - Columns whose name signals a date or timestamp are generated as dates even when loosely typed; a loosely typed column with a non-obvious name is generated as text, and generated code is deliberately easy to correct by hand.
 - `CHECK` constraints are not taken into account. Deploy says which tables have them.
+- Partition bounds, exclusion constraints, triggers and rules on domains are not taken into account either. Deploy names the first two and the last where it finds them.
 - One database schema at a time (`--schema`). Tables that refer to each other in a cycle through required columns cannot be filled.
+- The data is meant for empty tables: keys count from 1, and would collide with rows that are already there.
 - SQLite and PostgreSQL are the supported targets today. MySQL is roadmap.
 
 ## Quality
 
-- 471 tests, run on every push across Python 3.10, 3.11, and 3.12, on Linux and Windows, plus a PostgreSQL integration job against a real database.
-- Coverage includes execution-level tests of the generated code itself, not just compilation: every template type is generated, executed, and checked. The rows are inserted into real SQLite and PostgreSQL databases with every constraint enforced.
+- 501 tests, run on every push across Python 3.10, 3.11, and 3.12, on Linux and Windows, plus a PostgreSQL integration job against a real database.
+- Coverage includes execution-level tests of the generated code itself, not just compilation. The rows are inserted into real SQLite and PostgreSQL databases with every constraint enforced.
 - The suite encodes real found-the-hard-way regressions: hostile table and column names, unreachable databases, composite and self-referencing keys, and output that differs between systems.
 
 ## Roadmap

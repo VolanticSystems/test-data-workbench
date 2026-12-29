@@ -61,7 +61,7 @@ def _run(args: argparse.Namespace) -> int:
     output_dir.mkdir(parents=True, exist_ok=True)
 
     console.print(Panel(
-        f"Building demo database at [cyan]{db_path}[/cyan]",
+        f"Building demo database at [cyan]{escape(str(db_path))}[/cyan]",
         title="Demo",
     ))
     build_demo_database(db_path, seed=args.seed)
@@ -72,16 +72,16 @@ def _run(args: argparse.Namespace) -> int:
     asyncio.run(analyze_schema(connection_string, output_file=None, format="table"))
 
     deploy_dir = output_dir / GENERATED_SUBDIR
-    success = asyncio.run(run_deploy(connection_string, str(deploy_dir), target_time=90, force=args.force))
+    code = asyncio.run(run_deploy(connection_string, str(deploy_dir), target_time=90, force=args.force))
 
     console.print(Panel(
-        f"Demo database: [cyan]{db_path}[/cyan]\n"
-        f"Generated artifacts: [cyan]{deploy_dir}[/cyan]",
+        f"Demo database: [cyan]{escape(str(db_path))}[/cyan]\n"
+        f"Generated artifacts: [cyan]{escape(str(deploy_dir))}[/cyan]",
         title="Quickstart complete",
-        border_style="green" if success else "yellow",
+        border_style="green" if code == 0 else "yellow",
     ))
 
-    return 0 if success else 1
+    return code
 
 
 def connection_string_for(db_path: Path) -> str:
