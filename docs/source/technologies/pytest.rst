@@ -18,7 +18,7 @@ and deployment path is ``async def``), and enough test files that plain
 would in a five-file project. pytest gives all three natively: fixtures,
 ``pytest-asyncio`` integration, and assertion introspection that reports
 what a failed ``assert`` actually compared, with no custom assertion
-methods to learn. The suite has 471 tests in 20 modules under ``tests/``,
+methods to learn. The suite has 501 tests in 20 modules under ``tests/``,
 counting each parametrized case. It runs on every push across three Python
 versions and two operating systems, and it is the reason the project can claim
 that a database accepts the rows its generated code produces.
@@ -72,11 +72,8 @@ are hand-written classes with a real, working ``generate()`` method, that
 is, fakes, used to drive ``DefensiveGeneratorManager`` through its success,
 failure, and fallback paths deterministically. None of them record calls
 for later assertion, so nothing in that file is a mock in Fowler's strict
-sense, even though ``unittest.mock.MagicMock`` is imported at the top of
-that file and of ``tests/test_integration.py``. Neither import is actually
-used; the suite reaches for fakes, not mocks, everywhere it needs a test
-double. See `Sharp edges and limits`_ for what that implies about the
-``pytest-mock`` dependency.
+sense. The suite reaches for fakes, not mocks, everywhere it needs a test
+double.
 
 The last idea is specific to testing a code *generator* rather than a
 function: the unit under test does not return a value, it returns *source
@@ -93,8 +90,8 @@ How it fits this project
 -------------------------
 
 pytest is a ``dev`` extra, not a runtime dependency: ``pyproject.toml``
-lists ``pytest>=7.4.3``, ``pytest-asyncio>=0.21.1``, and ``pytest-mock>=3.12.0``
-under ``[project.optional-dependencies] dev``, installed with
+lists ``pytest>=7.4.3`` and ``pytest-asyncio>=0.21.1`` under
+``[project.optional-dependencies] dev``, installed with
 ``pip install -e ".[dev]"``. Configuration lives in ``[tool.pytest.ini_options]``
 in the same file:
 
@@ -285,9 +282,8 @@ for a loop over 30-odd cases.
 Mocking, and mostly not needing it
 ------------------------------------
 
-``pytest-mock`` is a declared ``dev`` dependency, but its ``mocker`` fixture
-does not appear anywhere in ``tests/``, and the two imports of ``MagicMock`` are
-unused. Where a test has to change something in the program, such as the clock or
+The suite uses no mocking library. Where a test has to change something in the
+program, such as the clock or
 the working directory, it uses pytest's own ``monkeypatch``. Where it needs a
 substitute implementation, it writes a small, real class, a fake in Fowler's
 terms:
@@ -446,10 +442,6 @@ opens the job output, not something CI will block on by itself.
 run "the fast subset" of this suite; every local ``pytest`` invocation runs
 everything under ``testpaths``.
 
-**pytest-mock is a dependency the suite does not use.** Either it should be used
-somewhere that benefits from call assertions a fake cannot give, or it could be
-dropped.
-
 **Auto mode applies to every async test, project-wide, with no per-test
 opt-in.** ``asyncio_mode = "auto"`` treats every ``async def test_...``
 function as an asyncio test automatically. That is exactly what this
@@ -504,9 +496,6 @@ Official documentation
   directly relevant to ``asyncio_mode = "auto"`` in this project's config.
 - `pytest-asyncio: Configuration reference <https://pytest-asyncio.readthedocs.io/en/stable/reference/configuration.html>`_,
   the full list of configuration options including ``asyncio_mode``.
-- `pytest-mock <https://pytest-mock.readthedocs.io/en/latest/>`_, the
-  ``mocker`` fixture this project depends on but does not currently use,
-  useful background for anyone deciding whether to start using it or drop it.
 
 Tutorials and blogs
 ~~~~~~~~~~~~~~~~~~~~

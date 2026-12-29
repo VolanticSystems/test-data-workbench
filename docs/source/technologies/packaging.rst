@@ -264,7 +264,6 @@ Optional dependency extras: postgres and dev
    dev = [
        "pytest>=7.4.3",
        "pytest-asyncio>=0.21.1",
-       "pytest-mock>=3.12.0",
        "httpx2",  # required by starlette.testclient (FastAPI TestClient) on current starlette
    ]
 
@@ -276,8 +275,7 @@ needs no driver at all, since ``sqlite3`` ships in the Python standard
 library. ``dev`` pins what the test suite needs beyond the runtime
 dependencies: ``pytest``, its ``asyncio_mode = "auto"`` companion
 ``pytest-asyncio`` (``[tool.pytest.ini_options]`` turns that mode on
-project-wide), and ``pytest-mock``, plus one more entry discussed in Sharp
-edges and limits.
+project-wide), plus one more entry discussed in Sharp edges and limits.
 
 ``ci.yml`` exercises both extras directly, and shows they compose: the
 ``test`` and ``coverage`` jobs run ``pip install -e ".[dev]"``, while the
@@ -388,7 +386,7 @@ mapping or Hatchling's file-selection decisions the way an actual
 pass every job in this repository and surface only after a real user
 installs the published wheel.
 
-The ``dev`` extra's fourth entry deserves a note, because the name invites a
+The ``dev`` extra's third entry deserves a note, because the name invites a
 double take. Starlette's ``TestClient``, which ``tests/test_api.py`` uses to
 exercise the FastAPI app (see :doc:`fastapi`), is built on ``httpx``, and
 ``pyproject.toml`` pins a distribution named ``httpx2``. That is a distinct

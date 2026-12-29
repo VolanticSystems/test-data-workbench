@@ -341,13 +341,13 @@ the only signal.** ``deploy.py``'s three ``border_style`` panels (``"green"``,
 state the outcome in words ("Deployment complete" with "within" or "over" spelled
 out, "Deployment failed", "Failure"), so the border color there reinforces text that
 already carries the meaning. ``demo.py``'s closing panel is different: its
-``border_style="green" if success else "yellow"`` is the only thing that changes
-between a successful and a failed ``tdw demo`` run. The panel's ``title`` is the
+``border_style="green" if code == 0 else "yellow"`` is the only thing that changes
+between a clean ``tdw demo`` run and one with problems. The panel's ``title`` is the
 fixed string ``"Quickstart complete"`` regardless of outcome, and its body (the
 database path and generated-artifacts path) never mentions success or failure. A
 reader who cannot distinguish green from yellow, or who is looking at a plain-text
 capture where color did not survive, cannot tell from that panel alone whether the
-run succeeded; only the process's exit code (``return 0 if success else 1``)
+run succeeded; only the process's exit code (``return code``)
 reliably carries that information.
 
 **The dispatcher's own cancellation message bypasses Rich entirely.** ``cli/main.py``

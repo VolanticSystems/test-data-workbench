@@ -8,7 +8,7 @@ page describes what it covers and the philosophy behind how it is structured.
 Scope
 =====
 
-The suite has 471 tests in 20 modules. It runs on every push across Python 3.10,
+The suite has 501 tests in 20 modules. It runs on every push across Python 3.10,
 3.11, and 3.12, on both Linux and Windows, plus a coverage job and a job that
 runs the PostgreSQL tests against a real server. It covers the analyzer, the
 generator factory and the values it chooses, the constraint check, the
@@ -26,8 +26,9 @@ and loads the resulting SQL into the same database with all constraints on.
 The cases are schema shapes that have caused trouble: junction tables with a
 composite key, tables that refer to themselves, one-to-one relations, keys to a
 unique column, very short text columns, names with spaces, quotes and non-Latin
-characters, and some thirty PostgreSQL types. They run on SQLite everywhere, and
-on PostgreSQL where a server is configured.
+characters, cycles, composite keys that share columns, unique indexes, and some
+thirty PostgreSQL types. Some cases load a large scenario. They run on SQLite
+everywhere, and on PostgreSQL where a server is configured.
 
 Execution-level testing of generated code
 =========================================

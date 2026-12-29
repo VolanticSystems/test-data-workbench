@@ -113,13 +113,14 @@ decisions out of the template means they can be tested one at a time, without
 rendering anything.
 
 What the template does decide is which parts of the class exist. A table without
-unique columns gets a short ``_next_row``. A table with them gets the loop that
-retries on a collision:
+unique columns or shared key columns gets a short ``_next_row``. Otherwise it
+gets the loop that tries again, on a collision or when no parent rows fit
+together:
 
 .. code-block:: jinja
 
        def _next_row(self) -> Dict[str, Any]:
-   {%- if unique %}
+   {%- if unique or uses_matching %}
            for _ in range(1000):
                row = self._row(self._count + 1)
                ...
@@ -174,7 +175,9 @@ So no database name is pasted. A name reaches generated code in one of two ways:
   ``{{ column.name }}`` and not ``'{{ column.name }}'``.
 - **As an identifier made by** ``core/identifiers.py``, for file, module and
   class names. ``module_name`` keeps only ASCII letters, digits and underscores,
-  and avoids Python keywords and the names that Windows reserves.
+  and avoids Python keywords, the names that Windows reserves, and the names of
+  modules that generated code imports or that come with Python, so that a table
+  called ``calendar`` does not stand in for the module.
   ``order-details`` becomes ``order_details.py`` and ``OrderDetailsGenerator``.
   If two names come out the same, the later one gets a number.
 

@@ -101,7 +101,7 @@ the ORM:
    engine = sa.create_engine(url, pool_pre_ping=True, **options)
    inspector = inspect(engine)
    ...
-   table_names = inspector.get_table_names(schema=schema)
+   table_names = [name for name in inspector.get_table_names(schema=schema) if name not in left_out]
 
 There is no ``declarative_base()``, no mapped class, no ``Session``
 anywhere in this file, which is the correct choice for what it is doing:
@@ -119,8 +119,9 @@ this project's own dataclasses:
    * - ``get_table_names``
      - The starting table list.
    * - ``get_columns``
-     - One ``Column`` per entry: name, declared type, nullability, default, and
-       whether the database always fills it in itself.
+     - One ``Column`` per entry: name, declared type, nullability, default,
+       whether the database computes it, and whether it is a ``GENERATED
+       ALWAYS`` identity.
    * - ``get_pk_constraint``
      - Marks the key columns with ``ConstraintType.PRIMARY_KEY``.
    * - ``get_foreign_keys``
@@ -128,11 +129,26 @@ this project's own dataclasses:
        ``Table.foreign_key_sets``. A ``Relationship`` for each is derived from
        that for ordering and display.
    * - ``get_unique_constraints``, ``get_indexes``
-     - ``Table.unique_sets``. Unique indexes count as constraints, except partial
-       ones and those on expressions.
+     - ``Table.unique_sets``. Unique indexes count as constraints, partial ones
+       and those on ``lower()`` or ``upper()`` included. Other expressions become
+       a note.
    * - ``get_check_constraints``
      - Only their number, so that deploy can say that they are not taken into
        account.
+
+Where the Inspector is not enough
+---------------------------------
+
+A few things are read from the catalog with plain SQL. In PostgreSQL,
+``pg_class`` says which tables are partitions, and ``pg_constraint`` shows
+exclusion constraints and the ``CHECK`` rules of domains. In SQLite,
+``sqlite_master`` shows which tables are virtual, and the index pragmas are used
+instead of ``get_indexes``, because SQLAlchemy overlooks some of SQLite's unique
+constraints and all of its expression indexes. SQLite also ignores case in names,
+so foreign keys are respelled to match their target.
+
+Partitions and virtual tables, with the tables behind them, are left out. What
+cannot be followed goes into ``Table.notes``, which deploy prints.
 
 From types to families
 ----------------------
@@ -240,31 +256,38 @@ the generated ``generate.py`` all use its result:
 
 .. code-block:: python
 
-   ordered, visited = [], set()
-   for start in by_name:
-       stack = [(start, iter(parents[start]))] if start not in visited else []
-       visited.add(start)
-       while stack:
-           name, remaining = stack[-1]
-           parent = next((p for p in remaining if p not in visited), None)
-           if parent is None:
-               ordered.append(by_name[name])
-               stack.pop()
-           else:
-               visited.add(parent)
-               stack.append((parent, iter(parents[parent])))
+   ordered = []
+   ready = [position[name] for name, parents in pending.items() if not parents]
+   heapq.heapify(ready)
+   left = dict.fromkeys(position)
+   while left:
+       if ready:
+           name = tables[heapq.heappop(ready)].name
+       else:
+           name = _where_to_break(pending, next(iter(left)), left)
+       if name not in left:
+           continue
+       del left[name]
+       pending[name] = {}
+       ordered.append(tables[position[name]])
+       for child in children[name]:
+           if child in left and pending[child].pop(name, None) is not None and not pending[child]:
+               heapq.heappush(ready, position[child])
    return ordered
 
-This is a depth-first topological sort. A table is added to the result when all
-its parents have been visited. The function keeps its own stack rather than
-calling itself, so a chain of thousands of tables cannot exceed Python's
-recursion limit.
+This is a topological sort in the manner of Kahn's algorithm. ``pending`` holds,
+for each table, the parents not yet placed, and whether the reference to each is
+required. A table is ready when none are left, and the heap keeps ready tables in
+their original order. Nothing recurses, so a chain of thousands of tables cannot
+exceed Python's recursion limit.
 
-A cycle is broken at the first table reached twice, since a table that has been
-visited is not entered again. A self-referential foreign key, such as
-``categories.parent_id -> categories.id``, is the simplest case: a cycle of
-length one. The order needs no special treatment for it, and the generated code
-fills the column from earlier rows of the same table.
+When nothing is ready, the remaining tables are caught in or behind a cycle.
+``_where_to_break`` follows parents until it finds the cycle, and picks a table
+without required references, in the cycle if it can. If every table left has
+one, it takes a table of the cycle anyway. A self-referential foreign key,
+such as ``categories.parent_id -> categories.id``, is left out of the sort
+altogether, and the generated code fills the column from earlier rows of the same
+table.
 
 Drivers and the DB-API layer: psycopg2
 --------------------------------------
@@ -293,17 +316,12 @@ support until you install ``test-data-workbench[postgres]`` as well.
 Sharp edges and limits
 ----------------------
 
-**A genuine cycle has no correct order, and the code does not pretend
-otherwise.** If A references B and B references A, no order can put each before
-the other. The sort ends with a defined order, and the table that comes first
-is generated without its parent. Its foreign key is then empty if the column
-allows that. If not, it holds a placeholder that refers to nothing, and the
-constraint check reports it.
-
-The sort does not look at which of the keys is nullable. If A can be generated
-first because its key to B may be empty, but the sort happens to put B first, the
-data has a problem that another order would have avoided. Editing the order in
-``generate.py`` solves it.
+**A cycle of required references cannot be filled.** If A must reference B and B
+must reference A, neither can have the first row. The sort still ends with a
+defined order, and both the constraint check and ``generate.py`` report that the
+tables got no rows. A cycle with a nullable reference works: the table holding it
+comes first, with that reference empty. It stays empty; filling it in afterwards
+is not attempted.
 
 **Per-table reflection failures are named, not explained.** ``_analyze_table``
 returns ``None`` for a table it cannot describe, for example because of missing

@@ -202,14 +202,17 @@ Limits of access
 ------------------
 
 The server is started with ``python -m test_data_workbench.api.main`` and listens
-on ``127.0.0.1:8000``. Three measures keep it to the machine it runs on:
+on ``127.0.0.1:8000``. These measures keep it to the machine it runs on:
 
 - **Host names.** ``TrustedHostMiddleware`` refuses requests that are not
-  addressed to ``127.0.0.1`` or ``localhost``. This stops a web page from
-  reaching the API through a domain name that has been pointed at your machine.
-- **CORS.** Browsers let pages from two local development origins read the
-  responses, ``http://localhost:3000`` and ``http://localhost:8080``. The list is
-  in ``main.py``, not in configuration.
+  addressed to ``127.0.0.1``, ``localhost`` or ``[::1]``. This stops a web page
+  from reaching the API through a domain name that has been pointed at your
+  machine.
+- **Origins.** A request that carries an ``Origin`` header is refused with a
+  ``403`` unless it is the server's own or one of two local development origins,
+  ``http://localhost:3000`` and ``http://localhost:8080``. CORS lets pages from
+  those two read the responses. The list is in ``main.py``, not in
+  configuration.
 - **Address.** The start command refuses to listen on an address that other
   machines can reach, unless ``--allow-remote`` is given.
 
@@ -224,8 +227,10 @@ There is still no authentication after that. Everyone who can reach the server
 can use it to connect to databases and write files, so put something in front of
 it that checks who is asking.
 
-A small custom middleware reports how long each request took in an
-``X-Process-Time`` header and counts requests for ``/health``.
+Two small custom middlewares follow. One does the origin check and limits bodies
+to 5 MB: a larger one, or one sent without a length, gets a ``413``. The other
+reports how long each request took in an ``X-Process-Time`` header and counts
+requests for ``/health``.
 
 Error handling: what a caller actually sees on failure
 ----------------------------------------------------------
@@ -238,6 +243,8 @@ Error handling: what a caller actually sees on failure
 - **422, invalid request.** The standard response repeats the submitted values,
   and one of those may be a connection string with a password in it. The handler
   leaves them out and returns only the error type, the location and the message.
+  A field the request model does not have is one such error; see
+  :doc:`pydantic`.
 - **500.** An unexpected exception gives a fixed message, with no details. The
   details are in the server log.
 

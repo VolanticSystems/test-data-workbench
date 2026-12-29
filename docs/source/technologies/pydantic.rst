@@ -91,7 +91,7 @@ the common pattern, including composing one model inside another:
 
 .. code-block:: python
 
-   class SchemaAnalysisRequest(BaseModel):
+   class SchemaAnalysisRequest(RequestModel):
        """Request for schema analysis."""
        connection: DatabaseConnection
        metadata_only: bool = Field(False, description="Read structure only, never table contents")
@@ -112,12 +112,21 @@ ConfigDict and the json_schema_extra example
 
 Every model that needs configuration sets it with the v2
 ``model_config = ConfigDict(...)`` class attribute, not the v1-style nested
-``class Config:``. In this codebase that configuration is used for one thing:
-attaching a worked example to the schema.
+``class Config:``. Its most visible use is attaching a worked example to the
+schema. The others are ``populate_by_name``, described below, and
+``extra="forbid"`` on ``RequestModel``, the base class of the request models:
 
 .. code-block:: python
 
-   class DatabaseConnection(BaseModel):
+   class RequestModel(BaseModel):
+       """Refuses unknown fields. Ignoring a misspelled metadata_only would read data that should not be read."""
+       model_config = ConfigDict(extra="forbid")
+
+A request model then adds its own example:
+
+.. code-block:: python
+
+   class DatabaseConnection(RequestModel):
        """Database connection information."""
        model_config = ConfigDict(json_schema_extra={
            "examples": [{
@@ -165,7 +174,7 @@ Aliasing around a name collision
 
 .. code-block:: python
 
-   class DataGenerationRequest(BaseModel):
+   class DataGenerationRequest(RequestModel):
        """Request for test data generation."""
        model_config = ConfigDict(populate_by_name=True, json_schema_extra={...})
 
@@ -322,10 +331,9 @@ Closed sets of values are declared with ``Literal[...]``:
 ``"format": "xml"`` is refused with a ``422``. ``scenario`` is a plain ``str``
 that the endpoint itself checks against the scenarios it has.
 
-Unknown fields are ignored, which is Pydantic's default. A misspelled optional
-field, such as ``"metadata_olny": true``, therefore has no effect and gives no
-error. For that option in particular, check ``analysis_metadata.metadata_only``
-in the response.
+Unknown fields in a request are refused with a ``422``. Pydantic's default is to
+ignore them, which would let ``"metadata_olny": true`` pass silently and read the
+data the caller meant to protect. ``RequestModel`` turns that off.
 
 A handful of fields are typed ``Dict[str, Any]``:
 ``SchemaAnalysisResponse.analysis_metadata``, ``HealthCheckResponse.system_info``,

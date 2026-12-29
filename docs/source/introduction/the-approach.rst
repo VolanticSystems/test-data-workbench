@@ -62,7 +62,8 @@ Because foreign keys form a directed graph, generation order comes from a
 topological sort of that graph rather than from anyone's memory of which
 tables depend on which. Parents are generated before children, and foreign keys
 are filled from the parents' actual rows, so what comes out can be inserted.
-``CHECK`` constraints are the exception; see :doc:`scope`.
+Some rules are not followed, ``CHECK`` constraints first among them; see
+:doc:`scope`.
 
 Values invented, not copied
 ---------------------------

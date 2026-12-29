@@ -130,7 +130,8 @@ Reading a scenario back
 
 ``generate.py`` reads the scenario with ``yaml.safe_load`` and takes its
 ``entities``. A table that is not listed is not generated. A name that does not
-match a table is ignored, without a message.
+match a table, or a count that is not a whole number of at least 0, stops the
+script with a message.
 
 The validator is stricter about what it loads, because it may be given files from
 others. ``safe_load`` prevents code from running, but it still accepts *aliases*,

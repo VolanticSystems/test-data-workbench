@@ -6,8 +6,9 @@ All functionality is available through the single ``tdw`` command. Run
 ``tdw --help`` or ``tdw <command> --help`` for the authoritative, installed help
 text; this page is an overview.
 
-Every command exits with 0 on success and 1 on failure. An unknown option exits
-with 2, and Ctrl-C with 130.
+Every command exits with 0 on success and 1 on failure. ``deploy``, and ``demo``
+which runs it, also exit with 2 when the files were written but some rows would
+be refused. An unknown option exits with 2 as well, and Ctrl-C with 130.
 
 ``tdw analyze``
 ===============
@@ -47,7 +48,7 @@ Run the full pipeline and write a generator set.
 
    tdw deploy <connection_string> [--output DIR] [--schema NAME]
                                   [--metadata-only] [--force]
-                                  [--target-time N] [--seed N]
+                                  [--target-time N]
 
 - ``--output`` is the directory to write to. The default is ``generated``.
 - ``--schema`` and ``--metadata-only`` work as for ``analyze``.
@@ -56,12 +57,26 @@ Run the full pipeline and write a generator set.
   own edits to those files are lost; to compare, deploy to a new directory.
 - ``--target-time`` sets the time budget, in seconds, reported in the phase
   table. A slower run still completes.
-- ``--seed`` is accepted and makes no difference to the files, which depend only
-  on the schema. To get repeatable *data*, pass ``--seed`` to ``generate.py``.
 
-After writing, deploy prints the result of the constraint check, then what needs
-attention and other notes, by table and column. Violations do not change the
-exit code. A database that cannot be read, and files that cannot be written, do.
+The files depend only on the schema. To get repeatable *data*, pass ``--seed`` to
+``generate.py``.
+
+After writing, deploy prints the result of the constraint check, then every item
+that needs attention and every other note, by table and column.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 12 88
+
+   * - Exit code
+     - Meaning
+   * - 0
+     - The files were written and the check found nothing wrong.
+   * - 1
+     - Nothing was written: for instance, the database could not be read, or a
+       file already exists.
+   * - 2
+     - The files were written, but some rows would be refused.
 
 ``generate.py``
 ===============
@@ -78,9 +93,20 @@ needs only Python, Faker and PyYAML.
   ``testing``.
 - ``--format`` defaults to ``json``. ``sql`` writes ``INSERT`` statements for
   the kind of database that was analyzed.
-- ``--output`` defaults to the ``data`` directory next to the script. Existing
-  data files are replaced.
-- ``--seed`` makes the data repeatable.
+- ``--output`` defaults to ``data/<format>/`` next to the script, such as
+  ``data/sql/``. Existing data files there are replaced.
+- ``--seed`` makes the data repeatable. Each table gets a seed of its own, derived
+  from this one.
+
+The scenario is checked first: a table that does not exist, or a count that is
+not a whole number of at least 0, stops the script. If a table fails, or a table
+it requires has no rows, the others are still written, the reason goes to
+standard error, and the exit code is 1.
+
+The SQL names the database schema given to ``--schema``. For PostgreSQL it uses
+``OVERRIDING SYSTEM VALUE`` for ``GENERATED ALWAYS`` identity columns, and
+``setval`` so that the next row the database numbers itself does not collide.
+Load the files in name order, into empty tables: keys count from 1.
 
 ``tdw demo``
 ============
@@ -116,9 +142,9 @@ Check the structure of a generator (Python) or a scenario (YAML).
   only for code you trust.
 - ``--check-all`` is needed for a directory. It checks the scenarios in it, and
   the Python files below a directory named ``generators``.
-- ``--strict`` treats warnings as errors. Some warnings are matters of style,
-  such as code without ``try``/``except``, and generators written by ``deploy``
-  get that one as well.
+- ``--strict`` treats warnings as errors, such as a class or method without a
+  docstring. The generators written by ``deploy`` pass it. Suggestions, such as
+  adding ``try``/``except``, never fail a file.
 
 Validation finds mistakes. It is not a security review of untrusted code.
 

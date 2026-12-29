@@ -47,7 +47,9 @@ Schema Analyzer
 The entry point. Given a SQLAlchemy connection string, it reflects the database
 structure through SQLAlchemy's ``Inspector``: tables, columns with their types,
 lengths, precision and allowed values, primary keys, unique constraints and
-foreign keys. Composite keys are kept whole. On top of that structure it adds:
+foreign keys. Composite keys are kept whole. It also reads unique indexes, leaves
+out partitions and SQLite virtual tables, and notes rules that generated rows may
+break, such as exclusion constraints. On top of that structure it adds:
 
 - **Entity classification.** Each table is scored against name patterns to
   assign an entity type (user, product, order, and so on). The scoring is
@@ -78,14 +80,16 @@ untrusted input: they reach the generated code only as escaped strings, or as
 names made by that module.
 
 Tables are ordered by a topological sort of the foreign-key graph, so that a
-table's parents come before it. A cycle has no such order. The sort breaks it
-and ends instead of looping forever.
+table's parents come before it. A cycle has no such order. The sort breaks it at
+a reference that may be null, if there is one, and ends instead of looping
+forever.
 
 Constraint Check
 ----------------
 
-Runs every generator once, in memory, for 20 rows per table, and checks the rows
-against the schema: primary keys and unique constraints (composite ones too),
+Runs every generator once, in memory, with the row counts of the ``small_store``
+scenario, and checks the rows against the schema: primary keys and unique
+constraints (composite ones too, and without regard to case),
 required columns, foreign keys, basic types, text lengths, numeric precision and
 allowed values. It prints a summary line, such as ``Constraint check: 57 checks
 passed``, and below it what is wrong, by table and column.
@@ -94,7 +98,7 @@ passed``, and below it what is wrong, by table and column.
 judge are not checked. Deploy names the tables that have ``CHECK`` constraints.
 
 The check reports; it does not block. A deploy with violations still writes its
-files and exits with code 0.
+files, lists every problem, and exits with code 2.
 
 Template Generator and Config Builder
 -------------------------------------
@@ -106,7 +110,8 @@ and three starting points for writing a generator by hand, in
 
 The Config Builder writes ``config.yaml``, a summary of the analyzed structure,
 and the scenarios: row counts per table at four sizes (testing, small store,
-growing business, enterprise).
+growing business, enterprise), each capped by what the table's unique keys can
+hold.
 
 Validators
 ----------

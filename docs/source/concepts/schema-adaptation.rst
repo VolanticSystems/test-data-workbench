@@ -17,7 +17,9 @@ constraints and foreign keys. None of this is inferred; it is read directly from
 the schema. Everything the tool decides is built on top of this factual layer.
 
 One database schema is read at a time: the default one, or the one named with
-``--schema``.
+``--schema``. Partitions and SQLite virtual tables, with the tables behind them,
+hold data that belongs to another table. They get no generator, and deploy says
+so.
 
 Entity classification
 =====================
@@ -58,11 +60,28 @@ decide the order of generation, so that referenced rows exist before the rows
 that refer to them, and they decide the values: a foreign key is filled from an
 actual row of the parent table.
 
-- **Composite keys** take all their columns from the same parent row.
+- **Composite keys** take all their columns from the same parent row. Where two
+  keys share a column, such as a tenant id, the second parent is chosen among the
+  rows that agree with the first.
 - **Self-references**, such as a category with a parent category, point at an
   earlier row of the same table. If the column allows it, some rows have none.
 - **One-to-one relations**, where the foreign key is itself unique, use each
-  parent row once. The scenarios give such a table no more rows than its parent.
+  parent row once.
+- **Cycles** between tables are broken at a reference that may be null. The table
+  holding it is filled before its parent, without that reference.
+
+Unique indexes
+==============
+
+A unique index counts as a unique constraint, partial indexes and those on
+``lower()`` or ``upper()`` of a column included. Values in unique columns are
+kept apart without regard to case. For a partial index both rules are stricter
+than the database, which costs nothing but a little variety. Indexes on other
+expressions are named in the notes and not followed.
+
+The scenarios give a table no more rows than its unique keys can hold, counting
+the parent rows a key is made of. So a one-to-one table gets no more rows than
+its parent.
 
 Patterns in sampled rows
 ========================
@@ -86,15 +105,20 @@ A few limits are worth stating so they are not mistaken for bugs:
   code.
 - **CHECK constraints** are not taken into account. Deploy names the tables that
   have them, and the generated expression is the place to make them hold.
+- **Other rules only the database enforces.** Exclusion constraints, partition
+  bounds, unique indexes on other expressions and the ``CHECK`` rules of
+  PostgreSQL domains are named in the notes and not followed. Triggers are not
+  looked at.
 - **Unusual types.** A type the tool does not know gets a placeholder, and
   deploy names the column.
 - **Small unique ranges.** A unique column runs out when its type has fewer
-  values than you ask for rows. The generator then stops with an error that
-  names the table and columns.
-- **Cycles.** Tables that refer to each other cannot all come after their
-  parents. A cycle through required columns cannot be filled. In a cycle with a
-  nullable column the order may also come out wrong, and the constraint check
-  then reports references to missing rows.
+  values than you ask for rows. The scenarios allow for that, but a count you
+  raise yourself may not. The generator then stops with an error that names the
+  columns.
+- **Cycles of required references** cannot be filled. None of the tables in the
+  cycle can have the first row.
+- **Rows already there.** Keys count from 1, so the data is meant for empty
+  tables.
 
 The post-generation constraint check (see :doc:`architecture`) reports the
 violations it can see. ``CHECK`` constraints are not among them.

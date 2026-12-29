@@ -32,8 +32,9 @@ for cycles either loops forever or crashes.
 
 The ordering in Workbench breaks a cycle and ends in a defined order rather than
 failing. A table that refers to itself works in full: rows point at earlier rows
-of the same table. For a cycle between tables no order satisfies everyone, and
-the constraint check reports the references that miss.
+of the same table. A cycle between tables is broken at a reference that may be
+null. If every reference in it is required, no order works, and the constraint
+check reports the tables that could not be filled.
 
 Determinism is a feature, not a default
 =======================================
@@ -55,8 +56,9 @@ Uniqueness under generation
 Columns with unique constraints (an ``email``, a ``username``) cannot simply be
 generated independently, because random generation will eventually collide.
 Generators for tables with unique constraints remember the values they have
-produced and make a new row on collision. The constraints come from the schema,
-not from column names, and may span several columns. This is a small mechanism
+produced and make a new row on collision, treating values that differ only in
+case as equal. The constraints come from the schema, unique indexes included, not
+from column names, and may span several columns. This is a small mechanism
 with outsized importance: a duplicate in a unique column fails the insert.
 
 Realism versus simplicity

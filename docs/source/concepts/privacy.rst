@@ -12,8 +12,9 @@ What the analyzer reads
 Analysis has two layers:
 
 **Structure** comes entirely from the database catalog: tables, columns, types,
-keys and constraints, read through SQLAlchemy's inspector. This layer never
-reads a single row of your data.
+keys, indexes and constraints, read through SQLAlchemy's inspector and, for what
+the inspector does not report, from the catalog directly. This layer never reads
+a single row of your data.
 
 **Row data** is read in two places, both by default:
 
@@ -50,7 +51,9 @@ Passwords
 =========
 
 A connection string usually contains a password. The CLI removes it from error
-messages, and the API never returns or logs a submitted connection string. A
+messages (a password shorter than four characters is left alone, since replacing
+it would garble ordinary words), and the API never returns or logs a submitted
+connection string. A
 password typed on a command line may still end up in your shell's history.
 
 PII flagging

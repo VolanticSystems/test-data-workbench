@@ -62,13 +62,18 @@ rather than an opaque service: correcting a wrong guess is meant to be a
 one-line edit.
 
 ``CHECK`` constraints are not taken into account. Deploy says which tables have
-them.
+them. The same is true of exclusion constraints, partition bounds, rules on
+PostgreSQL domains and unique indexes on expressions other than ``lower()`` and
+``upper()``: deploy names them and does not follow them. Triggers are not looked
+at. Partitions and SQLite virtual tables are left out.
+
+The data is meant for empty tables. Keys count from 1 and would collide with rows
+that are already there.
 
 Cyclic foreign keys have no valid topological ordering by definition. The tool
-terminates and produces an order rather than refusing to run, which is the
-right behaviour for a tool aimed at schemas it has never seen, but for a
-genuine cycle that order cannot satisfy every constraint at once. A table that
-refers to itself is not a problem.
+breaks a cycle at a reference that may be null. A cycle of required references
+cannot be filled; the tool still writes the generators and reports which tables
+got no rows. A table that refers to itself is not a problem.
 :doc:`../technologies/sqlalchemy` covers the mechanism and its limits.
 
 One database schema is read at a time.

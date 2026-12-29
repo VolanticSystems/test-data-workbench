@@ -63,7 +63,8 @@ The result:
    └── CONTRIBUTING.md      # how to change or add a generator
 
 Deploy runs each generator once and prints whether the rows satisfy the schema.
-Read what it lists under *Needs attention* and *Notes*, if anything.
+Read what it lists under *Needs attention* and *Notes*, if anything. It exits
+with 2 if the files were written but some rows would be refused.
 
 Generate linked data
 ====================
@@ -75,8 +76,9 @@ refers to a row that exists:
 
    python generated/generate.py --scenario testing --format sql --seed 42
 
-It writes one file per table to ``generated/data/``, numbered so that loading
-them in name order loads parents first. The format is ``json`` (the default),
+It writes one file per table to ``generated/data/sql/`` (``data/<format>/`` in
+general), numbered so that loading them in name order loads parents first. Load
+them into empty tables: keys count from 1. The format is ``json`` (the default),
 ``csv`` or ``sql``. The same seed gives the same data. The scenarios are
 ``testing``, ``small_store``, ``growing_business`` and ``enterprise``; edit the
 row counts in ``scenarios/`` freely. Data files from an earlier run are replaced.

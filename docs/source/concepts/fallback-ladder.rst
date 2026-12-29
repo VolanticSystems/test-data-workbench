@@ -72,17 +72,21 @@ looked fine and the bug went unnoticed.
 
 So deploy reports what it could not do well. Under *Notes* it names columns
 whose type it has no specific support for, tables that refer to a table that was
-not analyzed, and tables with ``CHECK`` constraints. Under *Needs attention* it
-lists what the constraint check found, including any table whose generator
-produced no rows, with the reason:
+not analyzed, tables that were left out, and rules it does not follow, such as
+``CHECK`` constraints. Under *Needs attention* it lists what the constraint check
+found, including any table whose generator produced no rows, with the reason. Two
+tables that each require a row of the other give:
 
 .. code-block:: text
 
-   Constraint check: 0 checks passed, 1 failed
+   Constraint check: 0 checks passed, 2 failed
 
    Needs attention:
-     - flags: no rows could be generated (flags: no unused values left for
-       [('value',)] after 2 rows)
+     - a: no rows could be generated (needs rows of b first)
+     - b: no rows could be generated (needs rows of a first)
+
+Deploy then exits with code 2: the files are written, and some rows would be
+refused.
 
 What the ladder is not for
 ==========================

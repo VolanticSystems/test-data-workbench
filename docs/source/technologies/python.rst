@@ -248,7 +248,7 @@ the ``argparse.ArgumentParser`` it configured:
 .. code-block:: python
 
    def build_parser() -> argparse.ArgumentParser:
-       # Imported lazily so that `tdw --version` stays fast and side-effect free.
+       """Build the top-level argument parser and register every subcommand."""
        from . import analyze, deploy, demo, validate
 
        parser = argparse.ArgumentParser(
@@ -269,8 +269,7 @@ subcommand to a
 handler with ``parser.set_defaults(func=_run)``. Subcommand modules are
 imported inside ``build_parser()`` rather than at module load time. That keeps
 importing ``cli/main.py`` cheap, but not running it: ``build_parser()`` imports
-all four modules, also for ``tdw --version``, so the comment in the code
-promises more than it delivers. Rich (see
+all four modules, also for ``tdw --version``. Rich (see
 :doc:`rich`) sits on top of this for output, tables, panels, and progress
 spinners, but it plays no part in defining or parsing arguments; that is
 ``argparse`` end to end. It mirrors the project's broader dependency

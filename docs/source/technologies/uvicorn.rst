@@ -228,9 +228,11 @@ so several would not share them.
 test_data_workbench.api.main:app --host 0.0.0.0`` yourself bypasses it. The host
 name check is part of the application and stays in force.
 
-**IPv6 loopback is accepted by the start command and refused by the
-application.** ``--host ::1`` starts, but a request addressed to ``[::1]`` gets
-``400 Invalid host header``. Use the default address.
+**IPv6 loopback works, by way of an odd entry.** ``--host ::1`` starts, and a
+request addressed to ``[::1]`` is accepted. Older versions of Starlette cut the
+host at its first colon, so the list of allowed hosts also contains ``[``, which
+matches any IPv6 address. That is safe, since an address, unlike a name, cannot
+be pointed at your machine by someone else.
 
 **Blocking work would stall the loop, so it does not run there.** The schema
 analyzer uses synchronous database drivers. The endpoints that call it are plain
