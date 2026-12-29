@@ -1,4 +1,4 @@
-"""Core data models for V4 adaptive framework."""
+"""Core data models."""
 
 from dataclasses import dataclass, field
 from enum import Enum

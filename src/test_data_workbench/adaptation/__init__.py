@@ -1,4 +1,4 @@
-"""V4 Adaptation Engine - Rapid schema analysis and generator creation."""
+"""Schema analysis and generator creation."""
 
 from .schema_analyzer import SchemaAnalyzer
 from .generator_factory import GeneratorFactory

@@ -1,4 +1,4 @@
-"""V4 Team Coordination API."""
+"""REST API for Test Data Workbench."""
 
 from .main import app
 from .models import *

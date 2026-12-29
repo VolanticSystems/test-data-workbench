@@ -27,8 +27,8 @@ async def rapid_deployment(request: RapidDeploymentRequest,
     deployment_id = f"deploy_{hash(request.connection.connection_string)}_{int(asyncio.get_event_loop().time())}"
     
     try:
-        logger.info(f"🚀 Starting rapid deployment {deployment_id}")
-        logger.info(f"⏱️  Target time: {request.target_time} seconds")
+        logger.info(f"Starting rapid deployment {deployment_id}")
+        logger.info(f"Target time: {request.target_time} seconds")
         
         # Track deployment
         active_deployments[deployment_id] = {
@@ -61,26 +61,24 @@ async def rapid_deployment(request: RapidDeploymentRequest,
         if result.success and target_achieved:
             next_steps = [
                 "Deployment completed within the target time",
-                "📁 Review generated files in output directory",
-                "🧪 Run validation: GET /v4/validation/test-generators",
-                "👥 Share templates with your team",
-                "🚀 Generate test data: POST /v4/generators/generate"
+                "Review the generated files in the output directory",
+                "Check a generator with: tdw validate <file>",
+                "Import a generator class and call generate(count) to produce rows"
             ]
             ready_for_team = True
         elif result.success:
             next_steps = [
-                "✅ Deployment successful (over time target)",
-                "📁 Review generated files",
-                "🔧 Consider optimizations for next run",
-                "👥 Templates ready for team use"
+                "Deployment completed, slower than the target time",
+                "Review the generated files in the output directory",
+                "Check a generator with: tdw validate <file>"
             ]
             ready_for_team = True
         else:
             next_steps = [
-                "🆘 Deployment used emergency fallback",
-                "🔍 Check connection string and database access",
-                "📋 Review error logs",
-                "🔄 Retry with different parameters"
+                "Deployment used emergency fallback",
+                "Check connection string and database access",
+                "Review error logs",
+                "Retry with different parameters"
             ]
             ready_for_team = False
         
@@ -103,13 +101,12 @@ async def rapid_deployment(request: RapidDeploymentRequest,
         background_tasks.add_task(cleanup_deployment, deployment_id)
         
         # Log results
-        status_emoji = "🏆" if target_achieved else "⚠️" if result.success else "❌"
-        logger.info(f"{status_emoji} Deployment {deployment_id} completed in {result.analysis_time:.1f}s")
+        logger.info(f"Deployment {deployment_id} completed in {result.analysis_time:.1f}s")
         
         return response
         
     except Exception as e:
-        logger.error(f"❌ Rapid deployment {deployment_id} failed: {str(e)}")
+        logger.error(f"Rapid deployment {deployment_id} failed: {str(e)}")
         
         # Update tracking
         active_deployments[deployment_id]["status"] = "failed"
@@ -124,10 +121,10 @@ async def rapid_deployment(request: RapidDeploymentRequest,
             outputs_created={},
             ready_for_team=False,
             next_steps=[
-                "❌ Deployment failed with error",
-                "🔍 Check logs for error details", 
-                "🔧 Verify connection parameters",
-                "🔄 Try again or contact support"
+                "Deployment failed with error",
+                "Check logs for error details", 
+                "Verify connection parameters",
+                "Try again or contact support"
             ]
         )
 
@@ -203,7 +200,7 @@ async def benchmark_deployment():
     to validate performance and functionality.
     """
     
-    logger.info("🏁 Starting deployment benchmark")
+    logger.info("Starting deployment benchmark")
     
     # Use demo connection string (would be configured)
     demo_request = RapidDeploymentRequest(
@@ -237,19 +234,19 @@ async def benchmark_deployment():
         }
         
         performance_grade = (
-            "🏆 Excellent" if result.analysis_time <= 60 else
-            "🥈 Good" if result.analysis_time <= 90 else
-            "🥉 Needs Optimization"
+            "Excellent" if result.analysis_time <= 60 else
+            "Good" if result.analysis_time <= 90 else
+            "Needs Optimization"
         )
         
         benchmark_result["performance_grade"] = performance_grade
         
-        logger.info(f"🏁 Benchmark completed: {performance_grade} ({result.analysis_time:.1f}s)")
+        logger.info(f"Benchmark completed: {performance_grade} ({result.analysis_time:.1f}s)")
         
         return benchmark_result
         
     except Exception as e:
-        logger.error(f"❌ Benchmark failed: {str(e)}")
+        logger.error(f"Benchmark failed: {str(e)}")
         return {
             "benchmark_completed": False,
             "error": str(e),

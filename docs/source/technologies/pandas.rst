@@ -11,8 +11,9 @@ actual row data rather than a database's own catalog of tables and columns
 ``metadata_only`` is left at its default of ``False``,
 ``SchemaAnalyzer._detect_business_rules`` samples up to 100 rows from each
 of the first five analyzed tables and asks a per-column question of each
-sample: does this column look like it holds email addresses, phone
-numbers, or a bounded numeric range such as a percentage or rating.
+sample: does this column look like it holds email addresses or phone
+numbers, or do its numbers all fall between 0 and 100. Primary and foreign
+keys are left out, since their values identify rows rather than describe them.
 ``pandas.read_sql`` is the function that turns a SQLAlchemy query result
 into something that already has that per-column shape, typed columns, a
 ``.dropna()``, a ``.dtype``, a ``.min()``/``.max()``, instead of a list of
@@ -128,6 +129,9 @@ Column-by-column pattern detection
 .. code-block:: python
 
    for column in df.columns:
+       if column in key_columns:
+           continue
+
        col_data = df[column].dropna()
        if len(col_data) < 10:
            continue
@@ -142,7 +146,7 @@ Column-by-column pattern detection
            ))
 
        # Phone pattern detection
-       if any(re.match(r'[\+]?[\d\s\-\(\)]{10,}', str(val)) for val in col_data.head()):
+       if all(self._looks_like_phone_number(val) for val in col_data.head()):
            rules.append(BusinessRule.create(
                f"Column {column} contains phone numbers",
                "format",
@@ -154,11 +158,12 @@ Column-by-column pattern detection
 ``df[column]``, a ``Series``, and calls ``.dropna()`` before doing
 anything else. A column with fewer than 10 non-null values remaining
 (``len(col_data) < 10``) is skipped outright, no pattern detection is
-attempted on a thin sample. For both regex checks, the code does not scan
+attempted on a thin sample. Neither text check scans
 ``col_data`` in full: ``col_data.head()`` returns pandas' default of the
-first five non-null values, each converted with ``str(val)`` and matched
-with ``re.match`` inside a plain Python ``any(...)`` generator expression.
-A single match among those five values is enough to append a
+first five non-null values. One email address among those five is enough. The
+phone check is stricter, because dates and long numbers resemble phone numbers:
+all five must be text with 10 to 15 digits and only phone punctuation, and
+none may start like a date. A match appends a
 ``BusinessRule`` (``BusinessRule.create``,
 ``src/test_data_workbench/core/models.py``) claiming the entire column
 holds email addresses or phone numbers, at a fixed confidence of 0.9 or
@@ -173,7 +178,7 @@ Type checks read straight off the DataFrame
        min_val, max_val = col_data.min(), col_data.max()
        if min_val >= 0 and max_val <= 100:
            rules.append(BusinessRule.create(
-               f"Column {column} appears to be percentage/rating (0-100)",
+               f"Sampled values of {column} fall between 0 and 100",
                "range",
                [column],
                confidence=0.7
@@ -186,8 +191,8 @@ dtype when ``pd.read_sql`` built the DataFrame from the query result. When
 the dtype matches, ``col_data.min()`` and ``col_data.max()``, called on
 the Series the loop above already passed through ``dropna()``, are the
 only two reduction calls this file makes. If the whole observed range
-sits inside 0 to 100 inclusive, the column is recorded as a likely
-percentage or rating.
+sits inside 0 to 100 inclusive, that fact is recorded. What the numbers mean
+is left to the reader: a quantity and a percentage look the same here.
 
 Sharp edges and limits
 ----------------------------------------------------------------------
@@ -244,8 +249,8 @@ tool never exercises the case pandas is actually built for.
 choice, it is not used.** pandas ships ``Series.str``, a vectorized
 string-matching API, for exactly the kind of email- and phone-pattern
 check ``_analyze_data_patterns`` performs. The actual code instead calls
-``col_data.head()`` to pull out five plain Python values and matches each
-with ``re.match`` inside a Python-level ``any(...)`` generator. That is
+``col_data.head()`` to pull out five plain Python values and checks each
+one with Python's own ``re`` module. That is
 ordinary Python string handling running on a value pulled out of a
 DataFrame, not vectorization; operating on a ``Series`` rather than a list
 is incidental to how the check actually executes.
@@ -254,7 +259,7 @@ is incidental to how the check actually executes.
 ``df[column].dtype in ['int64', 'float64']`` matches only those two
 specific dtype strings. A column that reflects as 32-bit (``int32``,
 ``float32``), pandas' own nullable integer type (``Int64``), or a boolean
-column, is silently excluded from the percentage/rating range check, with
+column, is silently excluded from the range check, with
 no error and nothing in the result noting it was skipped.
 ``pandas.api.types.is_numeric_dtype`` exists for exactly this kind of
 check and is not used here.

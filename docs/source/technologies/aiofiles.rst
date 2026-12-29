@@ -231,11 +231,8 @@ this project's own deployment setup.
 
 **Everywhere else in this codebase, writing generated text to disk is
 synchronous, and that is the correct choice there, not an oversight.**
-``cli/team.py`` writes a workspace ``README.md``, a pre-commit hook, a
-``config_file``, ``quick_start.md``, and ``assignments.md``, all with
-plain ``open(path, "w")``. ``cli/analyze.py``
-writes both a JSON results file and a YAML analysis-summary file with
-plain ``open(path, "w")``. None of those call sites live inside an
+``cli/analyze.py`` writes both a JSON results file and a YAML analysis-summary file with
+plain ``open(path, "w")``. Neither call site lives inside an
 ``async def`` function, so there is no event loop for a blocking call to
 stall in the first place; ``aiofiles`` would add a dependency and a thread
 hop there for no benefit. The result is a project where "generated output
@@ -257,7 +254,7 @@ that stdlib option is not new capability; it is a file-object-shaped API,
 reads like the familiar synchronous ``with open(...)`` block, where a
 ``to_thread`` call reads like a function dispatch wrapped around one. That
 is a genuine readability argument, particularly next to the plain
-``with open(...)`` blocks in ``cli/team.py`` and ``cli/analyze.py``, but it
+``with open(...)`` blocks in ``cli/analyze.py``, but it
 is an ergonomic tradeoff, not a functional gap in the standard library.
 
 Learn more resources

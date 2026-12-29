@@ -84,7 +84,7 @@ List[Any]]``, over the newer ``|`` union syntax. Most of the codebase
 sticks to this consistently, but not uniformly: ``cli/analyze.py`` declares
 a local variable as ``entity_counts: dict[str, int] = {}``, the lowercase
 built-in generic rather than ``typing.Dict``. Several ``cli`` modules
-(``main.py``, ``analyze.py``, ``deploy.py``, ``demo.py``, ``team.py``,
+(``main.py``, ``analyze.py``, ``deploy.py``, ``demo.py``,
 ``validate.py``, ``_seeding.py``) also open with ``from __future__ import
 annotations``, which postpones evaluation of every annotation in that file
 to a string; ``core`` and ``adaptation`` do not use that import. Neither

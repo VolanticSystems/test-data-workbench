@@ -124,7 +124,7 @@ The dev-runner block parses four flags and passes them straight to
        args = parser.parse_args()
 
        uvicorn.run(
-           "api.main:app",
+           "test_data_workbench.api.main:app",
            host=args.host,
            port=args.port,
            reload=args.reload,
@@ -253,22 +253,11 @@ every other connection this Uvicorn process is holding waits too, not just
 the one that triggered the slow call. Against the small in-memory demo
 backend this is invisible; against a real, slow database it would not be.
 
-**The dev-runner's import string does not match the installed package.**
-``uvicorn.run("api.main:app", ...)`` passes Uvicorn a string rather than the
-``app`` object already in scope. Uvicorn has to import that string itself to
-find the ASGI callable, whether or not ``--reload`` is set. But the package
-this project actually builds is ``test_data_workbench``
-(``[tool.hatch.build.targets.wheel]`` sets ``packages =
-["src/test_data_workbench"]``), and there is no other directory named ``api``
-anywhere in the repository outside ``src/test_data_workbench/api``. There is
-no top-level ``api`` package for that string to resolve against once this
-project is installed or run from its normal working directory, so this block
-does not start a working server as written. The invocation that actually
-works names the same module ``tests/test_api.py`` imports the object from:
-``test_data_workbench.api.main:app``,
-for example ``uvicorn test_data_workbench.api.main:app --host 127.0.0.1
---port 8000``. Nothing in the test suite runs this ``__main__`` block, so
-nothing in CI would catch a regression here.
+**The dev-runner passes an import string, not the app object.** Uvicorn
+imports ``test_data_workbench.api.main:app`` itself, which is what lets
+``--reload`` start a fresh process. The string has to name the installed
+package, and nothing checks it until the server starts, so ``tests/test_api.py``
+resolves it the same way Uvicorn does.
 
 Learn more resources
 ---------------------

@@ -15,7 +15,7 @@ author = "Volantic Systems"
 try:
     release = _pkg_version("test-data-workbench")
 except Exception:
-    release = "1.0.0"
+    release = "1.1.0"
 version = release
 
 extensions = [

@@ -86,11 +86,10 @@ project uses each format where its own tradeoff actually pays off.
 How it fits this project
 -------------------------
 
-``pyyaml`` is imported in exactly five files, and the traffic runs in one
+``pyyaml`` is imported in exactly four files, and the traffic runs in one
 direction almost everywhere. ``src/test_data_workbench/adaptation/config_builder.py``
-(three calls), ``src/test_data_workbench/cli/analyze.py`` (one call, inside
-``save_analysis_results``), and ``src/test_data_workbench/cli/team.py`` (one
-call, inside ``create_team_config``) only ever call ``yaml.dump``: they turn
+(three calls) and ``src/test_data_workbench/cli/analyze.py`` (one call, inside
+``save_analysis_results``) only ever call ``yaml.dump``: they turn
 this project's own in memory data into YAML text for a human to read, and
 never parse that text back themselves. ``src/test_data_workbench/cli/validate.py``
 (inside ``ContributionValidator._validate_yaml_contribution``) and
@@ -114,7 +113,7 @@ written to preserve that order rather than alphabetize it:
 .. code-block:: python
 
    config = {
-       'version': '4.0',
+       'version': '1.0',
        'project': {...},
        'scenarios': {},
        'generators': {},
@@ -149,35 +148,6 @@ for example ``'${DB_HOST:localhost}'``: to PyYAML that is nothing but a
 string. Nothing in this project, and nothing in PyYAML itself, expands
 ``${VAR:default}`` syntax; whatever process eventually reads the rendered
 ``.env.template`` file is responsible for that substitution on its own.
-
-``cli/team.py``'s ``create_team_config`` follows the same block style,
-ordered dump pattern for ``team_config.yaml``, including a value computed
-from the registered team, not just copied from a template:
-
-.. code-block:: python
-
-   config = {
-       "team": team_info,
-       ...
-       "safety": {
-           "validation_required": True,
-           "auto_backup": True,
-           "feature_flags": {
-               "experimental": False,
-               "advanced_features": any(m["skill"] == "advanced" for m in team_info["members"]),
-           },
-       },
-       ...
-   }
-   ...
-   yaml.dump(config, f, default_flow_style=False)
-
-``advanced_features`` is a genuine Python ``bool`` by the time it reaches
-``yaml.dump``, so it always renders as the literal ``true``/``false`` PyYAML
-uses for booleans, not as a word from the ``yes``/``no``/``on``/``off``
-family the Norway problem section above describes; that ambiguity only
-becomes a live risk for values a person types by hand later, not for
-anything this project's own dump calls emit.
 
 Reading a contribution back: the safe_load call sites
 ---------------------------------------------------------

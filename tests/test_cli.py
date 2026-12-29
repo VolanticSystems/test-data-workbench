@@ -96,7 +96,7 @@ class TestVersion:
             a for a in parser._actions if a.dest == "command"
         )
         assert set(subparsers_action.choices) == {
-            "analyze", "deploy", "validate", "team", "demo",
+            "analyze", "deploy", "validate", "demo",
         }
 
 
@@ -168,6 +168,31 @@ class TestDeploy:
         scenarios_dir = out_dir / "scenarios"
         assert scenarios_dir.exists()
         assert len(list(scenarios_dir.glob("*.yaml"))) > 0
+
+    def test_readme_example_runs(self, demo_db_conn, tmp_path):
+        """The Python example in the generated README works as printed."""
+        import re
+        import subprocess
+        import sys
+
+        out_dir = tmp_path / "generated"
+        main(["deploy", demo_db_conn, "--output", str(out_dir)])
+        readme = (out_dir / "README.md").read_text(encoding="utf-8")
+        example = re.search(r"```python\n(.*?)```", readme, re.DOTALL).group(1)
+        result = subprocess.run(
+            [sys.executable, "-c", example], cwd=out_dir, capture_output=True, text=True, timeout=60,
+        )
+        assert result.returncode == 0, result.stderr
+        assert len(result.stdout.strip().splitlines()) == 5
+
+    def test_generated_guides_have_no_dead_commands_or_emoji(self, demo_db_conn, tmp_path):
+        out_dir = tmp_path / "generated"
+        main(["deploy", demo_db_conn, "--output", str(out_dir)])
+        for name in ("README.md", "CONTRIBUTING.md"):
+            text = (out_dir / name).read_text(encoding="utf-8")
+            assert "tools/" not in text
+            assert "V4" not in text
+            assert not [ch for ch in text if ord(ch) >= 0x2600]
 
     def test_generated_generators_compile(self, demo_db_conn, tmp_path):
         out_dir = tmp_path / "generated"
@@ -298,35 +323,6 @@ class SampleGenerator:
         bad_file = tmp_path / "dangerous.py"
         bad_file.write_text("import subprocess\n", encoding="utf-8")
         exit_code = main(["validate", str(bad_file), "--format", "json"])
-        assert exit_code == 1
-
-
-# ---------------------------------------------------------------------------
-# tdw team
-# ---------------------------------------------------------------------------
-
-class TestTeam:
-
-    def test_member_creates_workspace(self, tmp_path):
-        exit_code = main([
-            "team", "--project", str(tmp_path), "--member", "alice", "--skill", "intermediate",
-        ])
-        assert exit_code == 0
-
-        workspace = tmp_path / "team" / "alice"
-        assert workspace.exists()
-        assert (workspace / "README.md").exists()
-        assert (workspace / "generators").exists()
-        assert (workspace / "validators").exists()
-        assert (workspace / "tests").exists()
-
-    def test_member_without_skill_fails(self, tmp_path):
-        exit_code = main(["team", "--project", str(tmp_path), "--member", "bob"])
-        assert exit_code == 1
-
-    def test_missing_project_dir_fails(self, tmp_path):
-        missing = tmp_path / "does-not-exist"
-        exit_code = main(["team", "--project", str(missing), "--member", "carol", "--skill", "beginner"])
         assert exit_code == 1
 
 

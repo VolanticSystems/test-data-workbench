@@ -22,7 +22,7 @@ console = Console()
 def add_subparser(subparsers: "argparse._SubParsersAction") -> argparse.ArgumentParser:
     parser = subparsers.add_parser(
         "deploy",
-        help="Analyze a schema and generate generators, configs, and team templates",
+        help="Analyze a schema and write generators, configuration, and templates",
     )
     parser.add_argument("connection", help="Database connection string (SQLAlchemy URL)")
     parser.add_argument(
@@ -146,7 +146,6 @@ async def deploy(connection_string: str, output_dir: str, target_time: int = 90,
         console.print("\n[bold green]Next steps:[/bold green]")
         console.print(f"1. Review generated files: [cyan]ls {output_dir}/[/cyan]")
         console.print(f"2. Validate a generator: [cyan]tdw validate {output_dir}/generators/<file>.py[/cyan]")
-        console.print("3. Set up team templates: [cyan]tdw team[/cyan]")
 
         return True
 

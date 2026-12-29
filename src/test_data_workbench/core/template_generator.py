@@ -1,6 +1,8 @@
 """Create templates allowing team members to contribute safely."""
 
 from typing import Dict, List, Optional
+import re
+
 from jinja2 import Template
 from pathlib import Path
 
@@ -301,9 +303,9 @@ if __name__ == "__main__":
     sample_data = generator.generate(10)
     
     if validate_{{ entity_type }}_data(sample_data):
-        print(f"✓ Generated {len(sample_data)} valid {{ entity_type }} records")
+        print(f"Generated {len(sample_data)} valid {{ entity_type }} records")
     else:
-        print("✗ Validation failed")
+        print("Validation failed")
 ''')
         
         columns = table.columns if table else []
@@ -535,34 +537,21 @@ if __name__ == "__main__":
 # Contributing a New Generator - {skill_level.title()} Level
 
 ## Quick Start
-1. Copy the appropriate template from `generators/templates/`
-2. Implement your generator following the template structure
-3. Add tests in `tests/test_your_generator.py`
-4. Run validation: `python tools/validate_contribution.py your_file.py`
+1. Copy the closest template from `generators/templates/` into `generators/`
+2. Adjust how each column is produced
+3. Check it: `tdw validate generators/your_generator.py`
+4. Run it: `python generators/your_generator.py`
 
-## Safe Areas for {skill_level.title()} Contributors
-- ✅ Edit generator logic within template structure
-- ✅ Modify data generation rules
-- ✅ Add custom Faker providers
-- ✅ Update scenario configurations
+## Good Places to Start
+- How individual columns are generated
+- Custom Faker providers
+- Record counts in `scenarios/`
 
-## Avoid These Areas
-- ❌ Changing core defensive manager logic
-- ❌ Modifying schema analysis code
-- ❌ Altering validation framework
-- ❌ Breaking existing API contracts
-
-## Testing Your Changes
-```bash
-# Run specific tests
-python -m pytest tests/test_your_generator.py -v
-
-# Run full validation
-python tools/validate_contribution.py
-
-# Test with sample data
-python your_generator.py
-```
+## What a Generator Needs
+- A class with a `generate(count)` method that returns a list of dictionaries
+- Foreign keys that refer to rows that exist
+- For repeatable output, a `seed` argument like the one in the generators that
+  `tdw deploy` wrote. The starting templates do not have one
 """
     
     def _create_scenario_contribution_template(self, skill_level: str) -> str:
@@ -661,7 +650,7 @@ docs/
     def _create_generic_contribution_template(self, skill_level: str) -> str:
         """Generic contribution template."""
         return f"""
-# Contributing to V4 Adaptive Framework - {skill_level.title()} Level
+# Contributing to Test Data Workbench - {skill_level.title()} Level
 
 Thank you for contributing! This guide helps you contribute safely and effectively.
 
@@ -686,40 +675,33 @@ Recommended areas: {', '.join(self.skill_levels[skill_level]['safe_areas'])}
     def create_readme_template(self, schema_info: SchemaInfo) -> str:
         """Create project README template."""
         template = Template('''
-# {{ project_name }} - V4 Adaptive Test Data Generator
+# Test data generators for {{ database_name }}
 
-Auto-generated test data framework for {{ database_name }} database.
+Written by [Test Data Workbench](https://github.com/VolanticSystems/test-data-workbench)
+from the structure of the {{ database_name }} database. The code is yours to
+edit and commit.
 
-## Quick Start
+## Generate Data
+{% if tables %}
+Run this from the directory that contains this file:
 
-### For Team Members
-Choose your contribution level:
+```python
+from generators.{{ tables[0].name }} import {{ example_class }}
 
-- **New to Python**: Edit scenarios in `scenarios/` directory
-- **Python comfortable**: Create generators using templates in `generators/templates/`  
-- **Database expert**: Enhance schema analysis in `adaptation/`
-
-### Generate Test Data
-```bash
-# Analyze your database schema
-python tools/analyze_schema.py --connection "your_connection_string"
-
-# Generate test data for different scenarios
-python tools/generate_data.py --scenario small_store
-python tools/generate_data.py --scenario load_testing
+for row in {{ example_class }}(seed=42).generate(5):
+    print(row)
 ```
 
-## Project Structure
-```
-{{ project_name }}/
-├── adaptation/          # Schema analysis and generator creation
-├── generators/
-│   ├── templates/      # Safe templates for team contributions
-│   └── custom/         # Team-created generators
-├── scenarios/          # Business scenario configurations
-├── tools/              # CLI utilities for team productivity
-└── tests/              # Validation and testing
-```
+The same seed gives the same rows. Leave it out for new data on each run.
+{% endif %}
+Generate parent tables before the tables that refer to them.
+
+## Contents
+- `generators/`: one generator per table
+- `generators/templates/`: starting points for writing your own
+- `scenarios/`: record counts for different data volumes
+- `config.yaml`: settings and detected patterns
+- `CONTRIBUTING.md`: how to change or add a generator
 
 ## Discovered Database Schema
 - **Database**: {{ database_name }}
@@ -736,42 +718,23 @@ python tools/generate_data.py --scenario load_testing
 {%- endif %}
 {%- endfor %}
 
-## Team Contribution Guide
+## After Editing
 
-### Safe Areas (Won't Break Anything)
-- Scenario files in `scenarios/`
-- Generator templates in `generators/templates/`
-- Test data configurations
-- Documentation improvements
-
-### Validation Tools
 ```bash
-# Validate your contribution
-python tools/validate_contribution.py path/to/your/file.py
-
-# Test data generation
-python tools/test_generator.py your_entity_name
+tdw validate generators/your_generator.py
 ```
 
-## Generated Features
-✅ Schema analysis complete
-✅ Entity type classification
-✅ Relationship detection  
-✅ Business rule inference
-✅ Fallback generators created
-✅ Team templates ready
-✅ Validation framework active
-
-## Need Help?
-- Use templates in `generators/templates/`
-- Check `docs/contribution_guide.md`
-- Run validation tools before submitting
-- Every generator has automatic fallbacks for safety
+If the database changes, run `tdw deploy` again into a new directory and
+compare the two, so that your own edits are not overwritten.
 ''')
         
         return template.render(
-            project_name=f"{schema_info.database_name}_testdata",
-            database_name=schema_info.database_name,
+            # SQLite names are file paths; show only the file.
+            database_name=re.split(r"[\\/]", schema_info.database_name)[-1],
+            example_class=(
+                "".join(word.capitalize() for word in schema_info.tables[0].name.split("_")) + "Generator"
+                if schema_info.tables else ""
+            ),
             table_count=len(schema_info.tables),
             entity_types=', '.join(sorted(set(t.entity_type.value for t in schema_info.tables))),
             relationship_count=len(schema_info.relationships),

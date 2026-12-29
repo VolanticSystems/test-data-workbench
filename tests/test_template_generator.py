@@ -90,13 +90,13 @@ class TestTeamTemplateGenerator:
 
     def test_unknown_area_falls_back_to_generic(self, gen):
         result = gen.create_contribution_template("nonexistent_area", "beginner")
-        assert "Contributing to V4" in result
+        assert "Contributing to Test Data Workbench" in result
 
     # -- create_readme_template ---------------------------------------------
 
     def test_readme_template(self, gen, demo_schema):
         readme = gen.create_readme_template(demo_schema)
-        assert "V4 Adaptive Test Data Generator" in readme
+        assert "Test data generators for" in readme
         assert demo_schema.database_name in readme
         assert "users" in readme
 

@@ -135,6 +135,35 @@ class TestSchemaAnalyzerDataPatterns:
         rules = analyzer._analyze_data_patterns(table, df)
         assert any("range" in r.rule_type for r in rules)
 
+    @pytest.mark.parametrize("values, expected", [
+        (["555-123-4567", "(020) 7946 0958", "+31 20 123 4567"], True),
+        (["2026-01-01", "2026-02-03", "2026-03-04"], False),
+        (["2026-01-01 10:00:00", "2026-02-03 11:30:00", "2026-03-04 09:15:00"], False),
+        ([1234567890, 2345678901, 3456789012], False),
+        (["Main Street 1", "High Road 22", "Park Lane 333"], False),
+    ])
+    def test_phone_detection(self, analyzer, values, expected):
+        import pandas as pd
+        from test_data_workbench.core.models import Table, Column
+
+        table = Table("contacts", [Column("value", "varchar(50)")])
+        rules = analyzer._analyze_data_patterns(table, pd.DataFrame({"value": values * 5}))
+        assert any("phone" in r.description for r in rules) is expected
+
+    def test_key_columns_are_not_described(self, analyzer):
+        import pandas as pd
+        from test_data_workbench.core.models import Table, Column, ConstraintType
+
+        table = Table("orders", [
+            Column("id", "integer", constraints=[ConstraintType.PRIMARY_KEY]),
+            Column("user_id", "integer", constraints=[ConstraintType.FOREIGN_KEY]),
+            Column("quantity", "integer"),
+        ])
+        numbers = list(range(1, 21))
+        df = pd.DataFrame({"id": numbers, "user_id": numbers, "quantity": numbers})
+        rules = analyzer._analyze_data_patterns(table, df)
+        assert [r.affected_columns for r in rules] == [["quantity"]]
+
     def test_small_dataset_skipped(self, analyzer):
         import pandas as pd
         from test_data_workbench.core.models import Table, Column

@@ -168,8 +168,7 @@ def display_table_format(schema_info: SchemaInfo) -> None:
     console.print(Panel(
         "[bold green]Next steps:[/bold green]\n"
         "1. Generate test data: [cyan]tdw deploy <connection>[/cyan]\n"
-        "2. Set up team templates: [cyan]tdw team[/cyan]\n"
-        "3. Validate a contribution: [cyan]tdw validate <file>[/cyan]",
+        "2. Check a generator after editing it: [cyan]tdw validate <file>[/cyan]",
         title="Recommendations",
     ))
 

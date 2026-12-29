@@ -3,6 +3,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
+from test_data_workbench import __version__
 from test_data_workbench.api.main import app
 
 
@@ -13,6 +14,26 @@ def client():
         yield c
 
 
+class TestDevelopmentRunner:
+
+    def test_start_command_names_an_importable_app(self, monkeypatch):
+        """`python -m test_data_workbench.api.main` hands Uvicorn a string to import."""
+        import runpy
+        import sys
+
+        import uvicorn
+        from uvicorn.importer import import_from_string
+
+        targets = []
+        monkeypatch.setattr(uvicorn, "run", lambda target, **kwargs: targets.append(target))
+        monkeypatch.setattr(sys, "argv", ["main.py"])
+        monkeypatch.delitem(sys.modules, "test_data_workbench.api.main")
+        runpy.run_module("test_data_workbench.api.main", run_name="__main__")
+
+        assert len(targets) == 1
+        assert import_from_string(targets[0]).title == "Test Data Workbench API"
+
+
 class TestRootEndpoint:
 
     def test_root_returns_200(self, client):
@@ -21,7 +42,7 @@ class TestRootEndpoint:
 
     def test_root_has_version(self, client):
         data = client.get("/").json()
-        assert data["version"] == "4.0.0"
+        assert data["version"] == __version__
 
     def test_root_has_status(self, client):
         data = client.get("/").json()
@@ -49,7 +70,7 @@ class TestHealthEndpoint:
 
     def test_health_has_version(self, client):
         data = client.get("/health").json()
-        assert data["version"] == "4.0.0"
+        assert data["version"] == __version__
 
     def test_health_has_features(self, client):
         data = client.get("/health").json()

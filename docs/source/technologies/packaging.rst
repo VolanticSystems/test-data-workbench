@@ -163,7 +163,7 @@ Project metadata: classifiers, license, and requires-python
 .. code-block:: toml
 
    name = "test-data-workbench"
-   version = "1.0.0"
+   version = "1.1.0"
    description = "Schema-adaptive test data generator: point it at a database, get realistic relational test data back"
    readme = "README.md"
    requires-python = ">=3.10"
@@ -286,9 +286,9 @@ extras in one bracketed, comma-separated list.
 Version handling
 ------------------------------------------------------------------------------
 
-The version string ``1.0.0`` is written as a literal three separate times:
-``pyproject.toml``'s ``version = "1.0.0"``,
-``src/test_data_workbench/__init__.py``'s ``__version__ = "1.0.0"``, and a
+The version string ``1.1.0`` is written as a literal three separate times:
+``pyproject.toml``'s ``version = "1.1.0"``,
+``src/test_data_workbench/__init__.py``'s ``__version__ = "1.1.0"``, and a
 fallback inside ``docs/source/conf.py``:
 
 .. code-block:: python
@@ -296,7 +296,7 @@ fallback inside ``docs/source/conf.py``:
    try:
        release = _pkg_version("test-data-workbench")
    except Exception:
-       release = "1.0.0"
+       release = "1.1.0"
    version = release
 
 In the common case, package actually installed, editable or not, neither
@@ -308,9 +308,7 @@ lookup for ``tdw --version``. Both hardcoded literals, in ``__init__.py``
 and in ``conf.py``'s ``except`` branch, exist only for the case where the
 code is being imported straight out of a source tree with nothing installed
 at all, and ``importlib.metadata`` therefore has no distribution record to
-find. The repository carries exactly one git tag, ``v1.0.0``, and it
-currently agrees with all three; how durable that agreement is is covered in
-Sharp edges and limits.
+find. A test compares the first two, so they cannot drift apart unnoticed.
 
 The release workflow: build, check, and publish
 ------------------------------------------------------------------------------
@@ -352,21 +350,12 @@ under ``.github/`` shows that configuration, because it does not live here.
 Sharp edges and limits
 ------------------------------------------------------------------------------
 
-The version is hand-maintained, and the drift this allows is not
-hypothetical: it has already happened once. ``pyproject.toml``,
-``__init__.py``, and ``conf.py``'s fallback all currently say ``1.0.0``, but
-nothing checks that they agree, and ``src/test_data_workbench/core/__init__.py``
-still carries its own ``__version__ = "4.0.0"``, left over from before this
-project was renamed from ``test-data-schema-adapter`` (its original name and
-version, visible in this repository's first commit) to
-``test-data-workbench`` at ``1.0.0``. Nothing imports
-``test_data_workbench.core.__version__`` today, so it is currently inert,
-but because ``[tool.hatch.build.targets.wheel]`` ships the whole
-``src/test_data_workbench`` tree, that stale ``"4.0.0"`` string is not only a
-git-history artifact: it is inside the wheel published to PyPI right now,
-for anyone who greps an installed copy.
+The version is hand-maintained. ``tests/test_packaging.py`` fails if
+``pyproject.toml`` and ``__init__.py`` disagree, and the API reports the
+latter. The fallback in ``conf.py`` is not checked; it only matters when the
+documentation is built without the package installed.
 
-The single git tag, ``v1.0.0``, matching ``pyproject.toml`` today is also
+Matching the git tag to ``pyproject.toml`` is
 manual care rather than enforcement. ``publish.yml`` never reads the tag or
 the GitHub Release name to decide what to build; it builds whatever
 ``pyproject.toml`` says on the checked-out commit. The ``workflow_dispatch``

@@ -1,4 +1,4 @@
-"""Comprehensive integration tests for V4 Adaptive Framework."""
+"""Integration tests across the analysis and generation pipeline."""
 
 import asyncio
 import pytest
@@ -16,8 +16,8 @@ from test_data_workbench.core.template_generator import TeamTemplateGenerator
 from test_data_workbench.core.validators import TeamContributionValidator
 
 
-class TestV4Integration:
-    """Test complete V4 system integration."""
+class TestPipelineIntegration:
+    """Test the pipeline end to end."""
     
     @pytest.fixture
     def demo_schema(self):
@@ -325,30 +325,3 @@ class TestGenerator:
         assert generation_time < 2.0  # Should be reasonable for 100 records
         assert result.success
         assert len(result.data) == 100
-
-
-# Integration test runner
-if __name__ == "__main__":
-    import subprocess
-    import sys
-    
-    print("🧪 Running V4 Integration Tests")
-    print("=" * 50)
-    
-    # Run pytest with verbose output
-    result = subprocess.run([
-        sys.executable, "-m", "pytest", __file__, "-v", "--tb=short"
-    ], capture_output=True, text=True)
-    
-    print(result.stdout)
-    if result.stderr:
-        print("STDERR:", result.stderr)
-    
-    if result.returncode == 0:
-        print("\n✅ All integration tests passed!")
-        print("🎉 V4 Adaptive Framework is ready for production!")
-    else:
-        print(f"\n❌ Some tests failed (exit code: {result.returncode})")
-        print("🔧 Check test output above for details")
-    
-    sys.exit(result.returncode)

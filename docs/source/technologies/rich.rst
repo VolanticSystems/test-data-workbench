@@ -14,17 +14,17 @@ The ``tdw`` command is this project's primary interface. ``pyproject.toml`` regi
 it as the package's only console script, ``tdw = "test_data_workbench.cli.main:main"``
 under ``[project.scripts]``, and this documentation site's own technology overview
 describes the alternative, FastAPI, as "the optional REST interface, with automatic
-OpenAPI docs" (:doc:`fastapi`). Every one of the five subcommands ``cli/main.py``
-registers (``analyze``, ``deploy``, ``validate``, ``team``, ``demo``) prints something
+OpenAPI docs" (:doc:`fastapi`). Every one of the four subcommands ``cli/main.py``
+registers (``analyze``, ``deploy``, ``validate``, ``demo``) prints something
 back to the terminal before it does anything else useful: a discovered table list, a
-deployment's phase-by-phase status, a validation verdict, a team roster. For most
+deployment's phase-by-phase status, a validation verdict. For most
 users of this tool, that printed output is the whole product experience, not a log
 trailing behind it.
 
 ``pyproject.toml`` pins ``rich>=13.7.0`` as an unconditional runtime dependency, not
 an optional extra, and that placement matches how the code uses it: ``Console``,
 ``Table``, ``Panel``, ``Progress``, and ``Live`` objects are constructed unconditionally
-inside ``analyze.py``, ``deploy.py``, ``validate.py``, and ``team.py``. Without Rich
+inside ``analyze.py``, ``deploy.py``, and ``validate.py``. Without Rich
 installed, those modules do not merely look worse; they fail to import.
 
 The idea underneath
@@ -74,15 +74,15 @@ system.
 How it fits this project
 ------------------------------------------------------------------------------------------
 
-Rich is imported in exactly five files, all under ``src/test_data_workbench/cli/``:
-``analyze.py``, ``deploy.py``, ``team.py``, ``validate.py``, and ``demo.py``. It does
+Rich is imported in exactly four files, all under ``src/test_data_workbench/cli/``:
+``analyze.py``, ``deploy.py``, ``validate.py``, and ``demo.py``. It does
 not appear anywhere in ``core/``, ``adaptation/``, or ``api/``. Schema analysis, code
 generation, and validation logic never import Rich; they return plain Python objects
 (``SchemaInfo``, ``ValidationResult``, ``AdaptationResult``) that the CLI layer alone
 turns into terminal output. The FastAPI layer (:doc:`fastapi`) formats the same kind
 of underlying data as JSON instead, with no Rich involvement at all.
 
-``cli/main.py``'s ``build_parser`` wires the five subcommands into one ``argparse``
+``cli/main.py``'s ``build_parser`` wires the four subcommands into one ``argparse``
 parser and dispatches each to its module's ``_run`` function via
 ``parser.set_defaults(func=_run)``. From there, each subcommand module is entirely
 responsible for its own console output; nothing about presentation is shared through
@@ -91,10 +91,10 @@ responsible for its own console output; nothing about presentation is shared thr
 Console lifecycle: one instance per module
 ------------------------------------------------------------------------------------------
 
-Each of the five CLI modules creates its own module-level ``console = Console()``
+Each of the four CLI modules creates its own module-level ``console = Console()``
 once, at import time, and every function in that module writes through that same
 object rather than constructing a new ``Console`` per call: ``analyze.py`` line 18,
-``deploy.py`` line 19, ``team.py`` line 15, ``validate.py`` line 18, and ``demo.py``
+``deploy.py`` line 19, ``validate.py`` line 18, and ``demo.py``
 line 20 all follow the identical pattern.
 
 This is a module-level singleton, not a single object shared across the whole
@@ -120,7 +120,7 @@ Tables for structured output
 
 ``rich.table.Table`` is the shape used for anything list-like: discovered tables and
 their entity types (``analyze.py``), the deploy phase-status table (``deploy.py``),
-team member rosters (``team.py``), and validation findings (``validate.py``).
+and validation findings (``validate.py``).
 ``analyze.py``'s main table is representative:
 
 .. code-block:: python
@@ -147,9 +147,7 @@ passes plain strings. ``analyze.py`` builds up to three of these tables in one
 ``schema_info.relationships``. ``validate.py``'s ``display_validation_results`` uses
 one table with "Type" and "Message" columns to list every error, warning, and
 suggestion together, each row's "Type" cell colored by kind (``"[red]Error[/red]"``,
-``"[yellow]Warning[/yellow]"``, ``"[blue]Suggestion[/blue]"``). ``team.py``'s
-``setup_team_development`` builds a "Team Summary" table (Name, Skill Level, Focus
-Area) once registration finishes, and ``deploy.py`` rebuilds a phase-status table
+``"[yellow]Warning[/yellow]"``, ``"[blue]Suggestion[/blue]"``). ``deploy.py`` rebuilds a phase-status table
 repeatedly, covered under `Progress and Live: the two long-running commands`_.
 
 The ``"Unknown"`` fallback for a missing row count, in the snippet above, is not a
@@ -161,9 +159,9 @@ that into an explicit word instead of a blank cell or a stray ``"None"`` string.
 Panels for status and next steps
 ------------------------------------------------------------------------------------------
 
-``rich.panel.Panel`` wraps every summary or outcome message across all five modules:
-analysis complete, deployment succeeded or failed, validation verdict, workspace
-ready, demo quickstart complete. Every ``Panel`` pairs a ``title`` with body text
+``rich.panel.Panel`` wraps every summary or outcome message across all four modules:
+analysis complete, deployment succeeded or failed, validation verdict,
+demo quickstart complete. Every ``Panel`` pairs a ``title`` with body text
 that uses Rich's inline markup for emphasis, ``[bold green]...[/bold green]`` being
 the most common pattern. ``deploy.py`` additionally uses ``border_style`` to color
 the panel's frame as its own signal:
@@ -183,12 +181,12 @@ the panel's frame as its own signal:
 A recurring project-level convention, not a Rich feature by itself but one ``Panel``
 makes visually distinct from the data printed above it, is a "next steps" panel or
 line block on every successful command: ``analyze.py``'s "Recommendations" panel
-suggests running ``tdw deploy``, then ``tdw team``, then ``tdw validate``;
-``deploy.py`` prints a "Next steps" list suggesting ``tdw validate`` and
-``tdw team``; ``validate.py``'s "Good to go" panel and ``team.py``'s "Ready to go"
-panel each close out their own command the same way. Through these panels, the five
+suggests running ``tdw deploy``, then ``tdw validate``;
+``deploy.py`` prints a "Next steps" list suggesting ``tdw validate``;
+``validate.py``'s "Good to go" panel closes out its own command the same way.
+Through these panels, the
 subcommands read like stops on one guided pipeline (``analyze`` to ``deploy`` to
-``validate``, with ``team`` alongside), even though nothing at the code level
+``validate``), even though nothing at the code level
 enforces that order.
 
 Progress and Live: the two long-running commands
@@ -275,33 +273,6 @@ back to ``live.update()`` while it runs. ``refresh_per_second=4`` governs how of
 Rich would redraw if the content changed, not how often the content actually
 changes here.
 
-Prompt and Confirm: the one interactive command
-------------------------------------------------------------------------------------------
-
-``team.py``'s default ``setup_team_development`` (the code path that runs when
-``tdw team`` is invoked with neither ``--member`` nor ``--git-hooks``) is the only
-place in the CLI that asks the terminal a question rather than only reporting to it,
-using ``rich.prompt.Prompt`` and ``rich.prompt.Confirm``:
-
-.. code-block:: python
-
-   name = Prompt.ask("Team member name (or 'done' to finish)")
-   ...
-   skill_level = Prompt.ask(
-       "Skill level",
-       choices=["beginner", "intermediate", "advanced"],
-       default="beginner",
-   )
-   ...
-   if Confirm.ask("\nSet up Git safety hooks?", default=True):
-       setup_git_hooks(project_dir)
-
-``Prompt.ask`` with a ``choices`` list re-prompts on an answer outside that list
-rather than accepting anything typed; ``Confirm.ask("...", default=True)`` accepts
-an empty line as "yes". Both read from the process's real stdin, not through
-``console``: ``Console`` handles the write side of the terminal, ``Prompt`` and
-``Confirm`` handle the read side, layered on top of it.
-
 Inline markup: how style gets into the text
 ------------------------------------------------------------------------------------------
 
@@ -336,7 +307,7 @@ updates twice, are true because the source code says so, not because a test woul
 fail if either changed.
 
 **TTY detection is entirely automatic and entirely unverified by this project's own
-tests.** None of the five CLI files call ``isatty()``, set ``force_terminal``, read
+tests.** None of the four CLI files call ``isatty()``, set ``force_terminal``, read
 ``NO_COLOR``, or pass ``markup=False`` anywhere; every ``Console()`` is constructed
 with its defaults, so whether ANSI codes get emitted at all is delegated completely
 to Rich's own detection (see `The idea underneath`_). That works, and pytest's
@@ -369,7 +340,7 @@ and no fixture anywhere in the test suite contains a bracket pair in a string va
 so nothing would currently catch this if it happened.
 
 **Color choices lean on the terminal's own named palette, which is not a complete
-answer to contrast.** Every style used across the five files (``cyan``, ``magenta``,
+answer to contrast.** Every style used across the four files (``cyan``, ``magenta``,
 ``green``, ``yellow``, ``red``, ``blue``, ``bold``) is one of Rich's standard named
 colors, which map to whatever the sixteen ANSI colors mean in the user's own
 terminal theme, not to a fixed hex value the way a web palette would. That makes the
@@ -395,13 +366,6 @@ reader who cannot distinguish green from yellow, or who is looking at a plain-te
 capture where color did not survive, cannot tell from that panel alone whether the
 run succeeded; only the process's exit code (``return 0 if success else 1``)
 reliably carries that information.
-
-**No non-interactive path for the default ``tdw team`` flow.** ``Prompt.ask`` and
-``Confirm.ask`` read from real stdin and block waiting for a line.
-``setup_team_development`` has no flag to skip the interactive loop. Running it from
-a script or a non-interactive CI step, without separately piping matching input,
-will hang or fail; ``--member``/``--skill`` and ``--git-hooks`` are the only
-scriptable entry points into ``team.py``.
 
 **The dispatcher's own cancellation message bypasses Rich entirely.** ``cli/main.py``
 does not import Rich at all. On ``KeyboardInterrupt``, ``main()`` calls the bare
@@ -434,8 +398,6 @@ Official documentation
   behind ``analyze.py``'s spinner.
 - `Live Display <https://rich.readthedocs.io/en/stable/live.html>`_: the ``Live``
   class behind ``deploy.py``'s phase table.
-- `Prompt <https://rich.readthedocs.io/en/stable/prompt.html>`_: ``Prompt.ask`` and
-  ``Confirm.ask``, as used in ``team.py``.
 
 Tutorials and blogs
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

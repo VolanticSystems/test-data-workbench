@@ -64,16 +64,6 @@ methods), not string matching.
 
    tdw validate <file_or_dir> [--check-all] [--strict]
 
-``tdw team``
-============
-
-Configure a shared development workspace for contributors working on a generated
-set.
-
-.. code-block:: bash
-
-   tdw team [--project DIR] [--member NAME --skill LEVEL] [--git-hooks]
-
 ``tdw --version``
 =================
 

@@ -68,7 +68,7 @@ class TestConfigurationBuilder:
         scenarios = builder.create_scenario_templates(demo_schema)
         config_str = builder.create_team_config_file(demo_schema, scenarios)
         parsed = yaml.safe_load(config_str)
-        assert parsed["version"] == "4.0"
+        assert parsed["version"] == "1.0"
 
     def test_config_safe_mode_enabled(self, builder, demo_schema):
         scenarios = builder.create_scenario_templates(demo_schema)

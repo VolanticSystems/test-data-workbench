@@ -98,7 +98,7 @@ the current FastAPI-recommended replacement for the older
 
    app = FastAPI(
        title="Test Data Workbench API",
-       version="4.0.0",
+       version=__version__,
        docs_url="/docs",
        redoc_url="/redoc",
        lifespan=lifespan,
@@ -381,16 +381,10 @@ restart, and none of it is shared if the API is ever run with more than one
 uvicorn worker; each worker would report a different health check and cache
 different analyses.
 
-**The dev-runner entry point is inconsistent with the installed package
-layout.** The ``if __name__ == "__main__":`` block at the bottom of
-``main.py`` calls ``uvicorn.run("api.main:app", ...)``. That import string
-names a top-level ``api`` package; the actual installed layout is
-``test_data_workbench.api.main`` (``pyproject.toml`` packages
-``src/test_data_workbench``, and there is no other ``api`` directory in the
-repository). There is no test covering this block. The API is meant to be
-started with an explicit, correctly-qualified invocation such as
-``uvicorn test_data_workbench.api.main:app``, not by running this file
-directly and trusting the string inside it.
+**The dev-runner is for development.** ``python -m
+test_data_workbench.api.main`` starts one Uvicorn process on
+``127.0.0.1:8000``. For anything else, run
+``uvicorn test_data_workbench.api.main:app`` with the options you need.
 
 Learn more resources
 ----------------------

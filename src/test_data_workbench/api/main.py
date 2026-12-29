@@ -8,6 +8,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 import uvicorn
 
+from test_data_workbench import __version__
+
 from .models import *
 from .endpoints import (
     schema_router, generator_router, template_router,
@@ -22,7 +24,7 @@ request_count = 0
 async def lifespan(app: FastAPI):
     """Manage application lifecycle."""
     # Startup
-    logging.info("🚀 Test Data Workbench API starting up")
+    logging.info("Test Data Workbench API starting up")
     
     # Initialize core systems
     from test_data_workbench.core.feature_flags import FeatureFlags
@@ -31,17 +33,17 @@ async def lifespan(app: FastAPI):
     app.state.feature_flags = FeatureFlags()
     app.state.defensive_manager = DefensiveGeneratorManager(app.state.feature_flags)
     
-    logging.info("✅ Core systems initialized")
+    logging.info("Core systems initialized")
     yield
     
     # Shutdown
-    logging.info("🛑 Test Data Workbench API shutting down")
+    logging.info("Test Data Workbench API shutting down")
 
 # Create FastAPI app
 app = FastAPI(
     title="Test Data Workbench API",
     description="Analyzes a database schema and generates Python test data generators for it.",
-    version="4.0.0",
+    version=__version__,
     docs_url="/docs",
     redoc_url="/redoc",
     lifespan=lifespan
@@ -87,7 +89,7 @@ async def root():
     
     return {
         "message": "Test Data Workbench API",
-        "version": "4.0.0",
+        "version": __version__,
         "status": "operational",
         "uptime_seconds": round(uptime, 2),
         "requests_served": request_count,
@@ -123,7 +125,7 @@ async def health_check():
     
     return HealthCheckResponse(
         status="healthy",
-        version="4.0.0",
+        version=__version__,
         uptime=uptime,
         features_enabled=enabled_features,
         system_info={
@@ -203,13 +205,12 @@ if __name__ == "__main__":
     
     args = parser.parse_args()
     
-    print("🚀 Starting Test Data Workbench API")
-    print(f"📡 Server: http://{args.host}:{args.port}")
-    print(f"📚 Docs: http://{args.host}:{args.port}/docs")
-    print("🔄 Ready for team collaboration!")
+    print("Starting Test Data Workbench API")
+    print(f"Server: http://{args.host}:{args.port}")
+    print(f"Docs: http://{args.host}:{args.port}/docs")
     
     uvicorn.run(
-        "api.main:app",
+        "test_data_workbench.api.main:app",
         host=args.host,
         port=args.port,
         reload=args.reload,

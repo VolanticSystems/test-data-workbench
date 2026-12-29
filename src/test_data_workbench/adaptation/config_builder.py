@@ -94,7 +94,7 @@ class ConfigurationBuilder:
     def create_team_config_file(self, schema: SchemaInfo, scenarios: Dict[str, ScenarioConfig]) -> str:
         """Create main team configuration YAML file."""
         config = {
-            'version': '4.0',
+            'version': '1.0',
             'project': {
                 'name': f"{schema.database_name}_test_data",
                 'description': f"Generated test data for {schema.database_name}",
@@ -188,8 +188,7 @@ class ConfigurationBuilder:
                             'Add new entity type detection'
                         ],
                         'safe_files': [
-                            'adaptation/*.py',
-                            'tools/*.py'
+                            'adaptation/*.py'
                         ]
                     }
                 },

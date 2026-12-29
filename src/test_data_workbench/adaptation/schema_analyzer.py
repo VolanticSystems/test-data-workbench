@@ -346,11 +346,27 @@ class SchemaAnalyzer:
         
         return rules
     
+    @staticmethod
+    def _looks_like_phone_number(value) -> bool:
+        """True for text made only of phone punctuation and 10 to 15 digits, excluding dates."""
+        if not isinstance(value, str):
+            return False
+        value = value.strip()
+        if re.match(r'\d{4}-\d{2}-\d{2}', value) or not re.fullmatch(r'\+?[\d\s().-]+', value):
+            return False
+        return 10 <= sum(ch.isdigit() for ch in value) <= 15
+
     def _analyze_data_patterns(self, table: Table, df: pd.DataFrame) -> List[BusinessRule]:
         """Analyze DataFrame to detect business rules."""
         rules = []
-        
+
+        # Keys identify rows. Their values say nothing about what a column means.
+        key_columns = {c.name for c in table.columns if c.is_primary_key or c.is_foreign_key}
+
         for column in df.columns:
+            if column in key_columns:
+                continue
+
             col_data = df[column].dropna()
             if len(col_data) < 10:
                 continue
@@ -365,7 +381,7 @@ class SchemaAnalyzer:
                 ))
             
             # Phone pattern detection
-            if any(re.match(r'[\+]?[\d\s\-\(\)]{10,}', str(val)) for val in col_data.head()):
+            if all(self._looks_like_phone_number(val) for val in col_data.head()):
                 rules.append(BusinessRule.create(
                     f"Column {column} contains phone numbers",
                     "format",
@@ -378,7 +394,7 @@ class SchemaAnalyzer:
                 min_val, max_val = col_data.min(), col_data.max()
                 if min_val >= 0 and max_val <= 100:
                     rules.append(BusinessRule.create(
-                        f"Column {column} appears to be percentage/rating (0-100)",
+                        f"Sampled values of {column} fall between 0 and 100",
                         "range",
                         [column],
                         confidence=0.7

@@ -60,7 +60,7 @@ class RapidAdapter:
 
             total_time = time.time() - self.start_time
 
-            self.logger.info(f"✅ Rapid adaptation completed in {total_time:.1f} seconds")
+            self.logger.info(f"Rapid adaptation completed in {total_time:.1f} seconds")
             self._log_phase_times()
 
             return AdaptationResult(
@@ -86,7 +86,7 @@ class RapidAdapter:
                                          metadata_only: bool = False) -> SchemaInfo:
         """Phase 1: Rapid schema analysis - target 30 seconds."""
         phase_start = time.time()
-        self.logger.info("🔍 Phase 1: Schema Discovery (30s target)")
+        self.logger.info("Phase 1: Schema Discovery (30s target)")
 
         try:
             analyzer = SchemaAnalyzer()
@@ -99,7 +99,7 @@ class RapidAdapter:
             phase_time = time.time() - phase_start
             self.phase_times['schema_discovery'] = phase_time
             
-            self.logger.info(f"✅ Schema discovery: {len(schema_info.tables)} tables, "
+            self.logger.info(f"Schema discovery: {len(schema_info.tables)} tables, "
                            f"{len(schema_info.relationships)} relationships ({phase_time:.1f}s)")
             
             return schema_info
@@ -111,7 +111,7 @@ class RapidAdapter:
     async def _phase_2_generator_creation(self, schema_info: SchemaInfo) -> Dict[str, str]:
         """Phase 2: Auto-generate Python classes - target 30 seconds."""
         phase_start = time.time()
-        self.logger.info("🏭 Phase 2: Generator Creation (30s target)")
+        self.logger.info("Phase 2: Generator Creation (30s target)")
         
         try:
             factory = GeneratorFactory()
@@ -127,7 +127,7 @@ class RapidAdapter:
             phase_time = time.time() - phase_start
             self.phase_times['generator_creation'] = phase_time
             
-            self.logger.info(f"✅ Generated {len(generator_set.generators)} generators ({phase_time:.1f}s)")
+            self.logger.info(f"Generated {len(generator_set.generators)} generators ({phase_time:.1f}s)")
             
             return generator_set.generators
             
@@ -165,7 +165,7 @@ class RapidAdapter:
                                          output_path: Path) -> tuple[Dict[str, str], Dict[str, str]]:
         """Phase 3: Create team templates and configs - target 30 seconds."""
         phase_start = time.time()
-        self.logger.info("📝 Phase 3: Template Generation (30s target)")
+        self.logger.info("Phase 3: Template Generation (30s target)")
         
         try:
             config_builder = ConfigurationBuilder()
@@ -189,7 +189,7 @@ class RapidAdapter:
             phase_time = time.time() - phase_start
             self.phase_times['template_generation'] = phase_time
             
-            self.logger.info(f"✅ Generated {len(config_files)} configs, "
+            self.logger.info(f"Generated {len(config_files)} configs, "
                            f"{len(templates)} templates ({phase_time:.1f}s)")
             
             return config_files, templates
@@ -391,7 +391,7 @@ if __name__ == "__main__":
     
     async def _create_fallback_result(self, output_path: Path, error_msg: str) -> AdaptationResult:
         """Create minimal fallback result when everything fails."""
-        self.logger.info("🆘 Creating emergency fallback result")
+        self.logger.info("Creating emergency fallback result")
         
         schema_info = self._create_demo_schema()
         
@@ -405,7 +405,7 @@ if __name__ == "__main__":
         # Minimal config
         minimal_config = {
             'emergency_config.yaml': '''
-version: "4.0"
+version: "1.0"
 mode: "emergency_fallback"
 reason: "Rapid adaptation failed - using emergency generators"
 
@@ -437,7 +437,7 @@ safety:
         """Create minimal configs when template generation fails."""
         config_files = {
             'minimal_config.yaml': f'''
-version: "4.0"
+version: "1.0"
 database: "{schema_info.database_name}"
 mode: "minimal_fallback"
 
@@ -467,60 +467,11 @@ class BasicGenerator:
     
     def _log_phase_times(self) -> None:
         """Log detailed phase timing information."""
-        self.logger.info("📊 Rapid Adaptation Performance:")
+        self.logger.info("Rapid Adaptation Performance:")
         for phase, duration in self.phase_times.items():
-            status = "✅" if duration <= 30 else "⚠️"
-            self.logger.info(f"  {status} {phase}: {duration:.1f}s")
+            status = "ok" if duration <= 30 else "slow"
+            self.logger.info(f"  {phase}: {duration:.1f}s ({status})")
         
         total_time = sum(self.phase_times.values())
-        overall_status = "✅" if total_time <= 90 else "⚠️"
-        self.logger.info(f"  {overall_status} Total: {total_time:.1f}s (target: 90s)")
-
-
-# CLI interface for rapid deployment
-async def rapid_deploy_cli(connection_string: str, output_dir: str = "generated") -> bool:
-    """Command-line interface for rapid deployment."""
-    
-    print("Test Data Workbench: deployment")
-    print("=" * 50)
-    
-    adapter = RapidAdapter()
-    result = await adapter.analyze_and_adapt(connection_string, output_dir)
-    
-    if result.success:
-        print(f"\n✅ SUCCESS! Generated in {result.analysis_time:.1f} seconds")
-        print(f"📁 Output directory: {output_dir}")
-        print(f"🏭 Generators: {len(result.generated_code)}")
-        print(f"⚙️  Configs: {len(result.config_files)}")
-        print(f"📋 Templates: {len(result.templates)}")
-        print(f"📊 Tables analyzed: {len(result.schema_info.tables)}")
-        
-        print("\n🎯 Next steps:")
-        print("1. Review generated files")
-        print("2. Run: python tools/validate_output.py")
-        print("3. Generate test data: python tools/generate_data.py")
-        
-        return True
-    else:
-        print(f"\n❌ FAILED after {result.analysis_time:.1f} seconds")
-        print("Errors:")
-        for error in result.errors:
-            print(f"  - {error}")
-        
-        print("\n🆘 Emergency fallback created - basic functionality available")
-        return False
-
-
-if __name__ == "__main__":
-    import sys
-    
-    if len(sys.argv) < 2:
-        print("Usage: python rapid_deployment.py <connection_string> [output_dir]")
-        print("Example: python rapid_deployment.py 'postgresql://user:pass@host:5432/dbname'")
-        sys.exit(1)
-    
-    connection_string = sys.argv[1]
-    output_dir = sys.argv[2] if len(sys.argv) > 2 else "generated"
-    
-    # Run rapid deployment
-    asyncio.run(rapid_deploy_cli(connection_string, output_dir))
+        overall_status = "ok" if total_time <= 90 else "slow"
+        self.logger.info(f"  Total: {total_time:.1f}s ({overall_status}, target: 90s)")

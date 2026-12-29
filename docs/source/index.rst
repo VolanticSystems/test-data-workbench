@@ -133,6 +133,6 @@ underneath it, the sharp edges, and verified links for going deeper.
 Project information
 -------------------
 
-:Version: 1.0.0
+:Version: |release|
 :License: Apache-2.0
 :Repository: https://github.com/VolanticSystems/test-data-workbench
