@@ -103,7 +103,7 @@ class TestCheckConstraints:
         }
         result = check_constraints(schema, dataset)
         assert not result.all_passed
-        assert any("duplicate" in v.lower() for v in result.violations)
+        assert any("primary key (id) repeats" in v for v in result.violations)
 
     def test_detects_missing_not_null_value(self, schema):
         dataset = {
@@ -114,7 +114,7 @@ class TestCheckConstraints:
         }
         result = check_constraints(schema, dataset)
         assert not result.all_passed
-        assert any("users.email" in v for v in result.violations)
+        assert any("users: email is required" in v for v in result.violations)
 
     def test_detects_foreign_key_out_of_range(self, schema):
         dataset = {
@@ -123,7 +123,7 @@ class TestCheckConstraints:
         }
         result = check_constraints(schema, dataset)
         assert not result.all_passed
-        assert any("orders.user_id" in v for v in result.violations)
+        assert any("orders: user_id refers to missing" in v for v in result.violations)
 
     def test_missing_table_in_dataset_is_skipped_not_failed(self, schema):
         """A table absent from the dataset shouldn't produce failing
@@ -149,7 +149,7 @@ class TestCheckConstraints:
             "orders": [],
         }
         result = check_constraints(schema, dataset)
-        assert not any("duplicate" in v.lower() for v in result.violations)
+        assert not any("primary key (id) repeats" in v for v in result.violations)
 
 
 # ---------------------------------------------------------------------------

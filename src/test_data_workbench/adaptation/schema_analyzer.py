@@ -2,18 +2,22 @@
 
 import asyncio
 import re
-from typing import Dict, List, Optional, Tuple, Set
-from dataclasses import dataclass
+import warnings
+from typing import Dict, List, Optional
 from pathlib import Path
 import pandas as pd
 import sqlalchemy as sa
-from sqlalchemy import text, inspect
+from sqlalchemy import inspect
 
 from test_data_workbench.core.models import (
     SchemaInfo, Table, Column, Relationship, BusinessRule,
-    EntityType, ConstraintType, PIIColumn
+    EntityType, ConstraintType, ForeignKey, PIIColumn
 )
+from test_data_workbench.core.values import kind_of
 
+
+# Types that SQLAlchemy does not know are handled here, and named in the deploy notes.
+warnings.filterwarnings("ignore", "Did not recognize type", sa.exc.SAWarning)
 
 # Column-name substrings that indicate a column likely holds personally
 # identifiable information. This is a name-only heuristic - it needs no
@@ -85,6 +89,39 @@ def classify_column_pii(column_name: str) -> Optional[str]:
     return best_category
 
 
+def _column_of_type(name: str, declared) -> Column:
+    """A column with the details of a reflected SQLAlchemy type."""
+    base = getattr(declared, "data_type", None)
+    if type(declared).__name__ == "DOMAIN" and base is not None:
+        declared = base
+    try:
+        data_type = str(declared)
+    except Exception:
+        data_type = type(declared).__name__
+    column = Column(name=name, data_type=data_type)
+    if isinstance(declared, sa.Enum):
+        column.kind, column.enum_values = "string", list(declared.enums)
+        return column
+    if isinstance(declared, sa.ARRAY):
+        column.kind = "array"
+        column.item = _column_of_type("value", declared.item_type)
+        return column
+    length = getattr(declared, "length", None)
+    column.max_length = length if isinstance(length, int) else None
+    if isinstance(declared, sa.Numeric) and not isinstance(declared, sa.Float):
+        column.precision, column.scale = declared.precision, declared.scale
+    for kind, types in (
+        ("uuid", sa.Uuid), ("json", sa.JSON), ("boolean", sa.Boolean), ("integer", sa.Integer),
+        ("float", sa.Float), ("numeric", sa.Numeric), ("datetime", sa.DateTime), ("date", sa.Date),
+        ("time", sa.Time), ("interval", sa.Interval), ("string", sa.String), ("binary", sa.LargeBinary),
+    ):
+        if isinstance(declared, types):
+            column.kind = kind
+            return column
+    column.kind = kind_of(column)
+    return column
+
+
 class SchemaDiscoveryError(Exception):
     """The database could not be read, or has nothing to read."""
 
@@ -97,21 +134,50 @@ def discovery_problem(schema: SchemaInfo) -> Optional[str]:
         skipped = schema.analysis_metadata.get("skipped_tables")
         if skipped:
             return f"None of the tables could be read: {', '.join(skipped)}"
+        others = schema.analysis_metadata.get("other_schemas")
+        if others:
+            return f"No tables here. Schemas that have tables: {', '.join(others)}. Choose one with --schema."
         return "The database has no tables."
     return None
 
 
-def _describe_error(error: Exception) -> str:
+_BAD_URL = (
+    "The connection string is not a valid database URL. The form is "
+    "dialect://user:password@host/database, and special characters in the "
+    "password must be percent-encoded, for example @ as %40.")
+
+
+def _describe_error(error: Exception, connection_string: str = "") -> str:
+    """One line about an error, without any part of the password."""
+    if isinstance(error, sa.exc.ArgumentError) or (
+            isinstance(error, ValueError) and "int()" in str(error)):
+        return _BAD_URL
     if isinstance(error, ModuleNotFoundError):
         hint = ' Install it with: pip install "test-data-workbench[postgres]"' if error.name == "psycopg2" else ""
         return f"The database driver '{error.name}' is not installed.{hint}"
-    return str(error).strip().split("\n")[0] or type(error).__name__
+    if isinstance(error, sa.exc.NoSuchModuleError):
+        return f"Unknown database type '{connection_string.split(':', 1)[0]}'."
+    # An @ in the password splits the URL in the wrong place, and the driver then
+    # reports the rest of the password as a host name.
+    if connection_string.partition("://")[2].count("@") > 1:
+        return _BAD_URL
+    message = str(getattr(error, "orig", None) or error).strip().split("\n")[0]
+    try:
+        password = sa.engine.make_url(connection_string).password
+    except Exception:
+        password = None
+    if password:
+        message = message.replace(str(password), "***")
+    return message or type(error).__name__
 
 
 def _require_sqlite_file(url: sa.engine.URL) -> None:
     """SQLite creates a missing file on connection, which would hide a mistyped path."""
     path = url.database
     if url.get_backend_name() != "sqlite" or not path or path == ":memory:" or path.startswith("file:"):
+        # A file: URI can ask SQLite to create the file.
+        if path and path.startswith("file:"):
+            raise ValueError("SQLite file: URIs are not supported; use a plain path")
         return
     if not Path(path).is_file():
         raise FileNotFoundError(f"SQLite file not found: {path}")
@@ -135,7 +201,9 @@ class SchemaAnalyzer:
         }
     
     async def analyze_production_schema(self, connection_string: str,
-                                         metadata_only: bool = False) -> SchemaInfo:
+                                         metadata_only: bool = False,
+                                         schema: Optional[str] = None,
+                                         timeout: Optional[int] = None) -> SchemaInfo:
         """Auto-discover tables, relationships, constraints, data patterns.
 
         When metadata_only=True, only the SQLAlchemy inspector (schema
@@ -145,11 +213,18 @@ class SchemaAnalyzer:
         row counts are left as None (unknown), and data-derived business
         rule detection is skipped entirely. PII column flagging still runs,
         since it is a pure column-name heuristic.
+
+        schema names a database schema other than the default one, and
+        timeout limits how many seconds connecting may take.
         """
         engine = None
         try:
-            engine = sa.create_engine(connection_string, pool_pre_ping=True)
-            _require_sqlite_file(engine.url)
+            url = sa.engine.make_url(connection_string)
+            _require_sqlite_file(url)
+            options = {}
+            if timeout and url.get_backend_name() == "postgresql":
+                options["connect_args"] = {"connect_timeout": timeout}
+            engine = sa.create_engine(url, pool_pre_ping=True, **options)
             inspector = inspect(engine)
 
             # Get database name
@@ -159,10 +234,10 @@ class SchemaAnalyzer:
                 db_name = re.split(r"[\\/]", db_name)[-1]
 
             # Analyze tables in parallel for speed
-            table_names = inspector.get_table_names()
+            table_names = inspector.get_table_names(schema=schema)
 
             tasks = [
-                self._analyze_table(engine, inspector, table_name, metadata_only)
+                self._analyze_table(engine, inspector, table_name, metadata_only, schema)
                 for table_name in table_names
             ]
 
@@ -171,10 +246,10 @@ class SchemaAnalyzer:
             tables = [t for t in tables if t is not None]
 
             # Detect relationships
-            relationships = self._detect_relationships(tables, inspector)
+            relationships = self._detect_relationships(tables)
 
             # Infer business rules from sample data (skipped in metadata_only mode)
-            business_rules = await self._detect_business_rules(engine, tables, metadata_only)
+            business_rules = await self._detect_business_rules(engine, tables, metadata_only, schema)
 
             # Name-based PII flagging - structural only, safe in any mode
             pii_columns = self._detect_pii_columns(tables)
@@ -190,6 +265,8 @@ class SchemaAnalyzer:
                     'skipped_tables': skipped,
                     'analysis_type': 'rapid_production',
                     'metadata_only': metadata_only,
+                    'dialect': engine.dialect.name,
+                    'other_schemas': [] if tables else self._schemas_with_tables(inspector, schema),
                 },
                 pii_columns=pii_columns,
             )
@@ -201,104 +278,117 @@ class SchemaAnalyzer:
                 tables=[],
                 relationships=[],
                 business_rules=[],
-                analysis_metadata={'error': _describe_error(e), 'fallback_mode': True}
+                analysis_metadata={'error': _describe_error(e, connection_string), 'fallback_mode': True}
             )
         finally:
             if engine is not None:
                 engine.dispose()
     
-    async def _analyze_table(self, engine: sa.Engine, inspector, table_name: str,
-                              metadata_only: bool = False) -> Optional[Table]:
-        """Analyze single table structure and classify entity type.
+    @staticmethod
+    def _schemas_with_tables(inspector, current: Optional[str]) -> List[str]:
+        if inspector.dialect.name == "sqlite":
+            return []
+        names = [name for name in inspector.get_schema_names()
+                 if name not in ("information_schema", current or inspector.default_schema_name)]
+        return [name for name in names if inspector.get_table_names(schema=name)]
 
-        metadata_only=True skips every query against row data: sample
-        values come back empty and row_count is left as None (unknown).
+    async def _analyze_table(self, engine: sa.Engine, inspector, table_name: str,
+                              metadata_only: bool = False, schema: Optional[str] = None) -> Optional[Table]:
+        """Describe one table, or return None if it cannot be read.
+
+        metadata_only=True skips the one query against row data, the row
+        count, which is then None (unknown).
         """
         try:
-            # Get column information
-            columns_info = inspector.get_columns(table_name)
+            primary_key = inspector.get_pk_constraint(table_name, schema=schema).get("constrained_columns") or []
+            foreign_keys = [
+                ForeignKey(
+                    list(key["constrained_columns"]),
+                    # A key into another schema is named in full, so that it cannot
+                    # be mistaken for a table of the same name in this one.
+                    key["referred_table"] if key.get("referred_schema") in (None, schema)
+                    else f"{key['referred_schema']}.{key['referred_table']}",
+                    list(key["referred_columns"]))
+                for key in inspector.get_foreign_keys(table_name, schema=schema)
+                if key["constrained_columns"] and key["referred_columns"]
+            ]
+            unique_sets = [list(u["column_names"]) for u in inspector.get_unique_constraints(table_name, schema=schema)]
+            for index in inspector.get_indexes(table_name, schema=schema):
+                names = index["column_names"]
+                partial = any(option.endswith("_where") for option in index.get("dialect_options", {}))
+                if index.get("unique") and all(names) and not partial and names not in unique_sets:
+                    unique_sets.append(list(names))
+            try:
+                checks = len(inspector.get_check_constraints(table_name, schema=schema))
+            except NotImplementedError:
+                checks = 0
+
+            declared_types = self._postgresql_types(engine, table_name, schema)
+            in_foreign_keys = {name for key in foreign_keys for name in key.columns}
             columns = []
-
-            for col_info in columns_info:
+            for info in inspector.get_columns(table_name, schema=schema):
                 constraints = []
-
-                # Check constraints
-                if col_info.get('nullable') is False:
+                if info.get("nullable") is False:
                     constraints.append(ConstraintType.NOT_NULL)
-
-                # Get sample values for pattern detection (skipped in metadata_only mode)
-                if metadata_only:
-                    sample_values = []
-                else:
-                    sample_values = await self._get_sample_values(engine, table_name, col_info['name'])
-
-                column = Column(
-                    name=col_info['name'],
-                    data_type=str(col_info['type']),
-                    nullable=col_info.get('nullable', True),
-                    default=col_info.get('default'),
-                    constraints=constraints,
-                    sample_values=sample_values
-                )
+                if info["name"] in primary_key:
+                    constraints.append(ConstraintType.PRIMARY_KEY)
+                if info["name"] in in_foreign_keys:
+                    constraints.append(ConstraintType.FOREIGN_KEY)
+                if [info["name"]] in unique_sets:
+                    constraints.append(ConstraintType.UNIQUE)
+                column = _column_of_type(info["name"], info["type"])
+                if info["name"] in declared_types and type(info["type"]).__name__ in ("DOMAIN", "NullType"):
+                    # SQLAlchemy loses the length of a domain, and the names of types it does not know.
+                    column = Column(name=info["name"], data_type=declared_types[info["name"]])
+                # SQLite reports key columns as nullable unless told otherwise.
+                column.nullable = info.get("nullable", True) and info["name"] not in primary_key
+                column.default = info.get("default")
+                column.constraints = constraints
+                column.generated = bool(info.get("computed")) or bool((info.get("identity") or {}).get("always"))
                 columns.append(column)
-            
-            # Add primary key constraints
-            pk_constraint = inspector.get_pk_constraint(table_name)
-            if pk_constraint and pk_constraint['constrained_columns']:
-                for col_name in pk_constraint['constrained_columns']:
-                    for column in columns:
-                        if column.name == col_name:
-                            column.constraints.append(ConstraintType.PRIMARY_KEY)
-            
-            # Add foreign key constraints  
-            fk_constraints = inspector.get_foreign_keys(table_name)
-            for fk in fk_constraints:
-                for col_name in fk['constrained_columns']:
-                    for column in columns:
-                        if column.name == col_name:
-                            column.constraints.append(ConstraintType.FOREIGN_KEY)
-            
-            # Get row count estimate (skipped in metadata_only mode - unknown)
-            if metadata_only:
-                row_count = None
-            else:
-                row_count = await self._estimate_row_count(engine, table_name)
 
-            # Classify entity type
-            entity_type = self.identify_entity_types([table_name])[table_name]
-            
             return Table(
                 name=table_name,
                 columns=columns,
-                row_count=row_count,
-                entity_type=entity_type
+                row_count=None if metadata_only else await self._count_rows(engine, table_name, schema),
+                entity_type=self.identify_entity_types([table_name])[table_name],
+                foreign_key_sets=foreign_keys,
+                unique_sets=unique_sets,
+                check_constraints=checks,
             )
-            
         except Exception:
             return None
-    
-    async def _get_sample_values(self, engine: sa.Engine, table_name: str, 
-                                column_name: str, limit: int = 10) -> List:
-        """Get sample column values for pattern detection."""
+
+    @staticmethod
+    def _postgresql_types(engine: sa.Engine, table_name: str, schema: Optional[str]) -> Dict[str, str]:
+        """Column types as PostgreSQL writes them, with domains replaced by what they are based on."""
+        if engine.dialect.name != "postgresql":
+            return {}
+        name = engine.dialect.identifier_preparer.format_table(sa.table(table_name, schema=schema))
+        with engine.connect() as conn:
+            rows = conn.execute(sa.text(
+                "SELECT a.attname, CASE WHEN t.typtype = 'd' THEN format_type(t.typbasetype, t.typtypmod) "
+                "ELSE format_type(a.atttypid, a.atttypmod) END "
+                "FROM pg_attribute a JOIN pg_type t ON t.oid = a.atttypid "
+                "WHERE a.attrelid = to_regclass(:name) AND a.attnum > 0 AND NOT a.attisdropped"), {"name": name})
+            return {row[0]: row[1] for row in rows}
+
+    async def _count_rows(self, engine: sa.Engine, table_name: str, schema: Optional[str]) -> Optional[int]:
+        """Number of rows; PostgreSQL's own estimate where it has one, since counting reads the whole table."""
+        table = sa.table(table_name, schema=schema)
         try:
             with engine.connect() as conn:
-                query = text(f'SELECT DISTINCT "{column_name}" FROM "{table_name}" LIMIT {limit}')
-                result = conn.execute(query)
-                return [row[0] for row in result if row[0] is not None]
-        except Exception:
-            return []
-    
-    async def _estimate_row_count(self, engine: sa.Engine, table_name: str) -> int:
-        """Fast row count estimate."""
-        try:
-            with engine.connect() as conn:
-                # Use EXPLAIN for fast estimate on large tables
-                query = text(f'SELECT COUNT(*) FROM "{table_name}" LIMIT 1000')
-                result = conn.execute(query)
-                return result.scalar() or 0
-        except Exception:
-            return 0
-    
+                if engine.dialect.name == "postgresql":
+                    estimate = conn.execute(
+                        sa.text("SELECT reltuples FROM pg_class WHERE oid = to_regclass(:name)"),
+                        {"name": engine.dialect.identifier_preparer.format_table(table)},
+                    ).scalar()
+                    if estimate is not None and estimate > 10_000:
+                        return int(estimate)
+                return conn.execute(sa.select(sa.func.count()).select_from(table)).scalar()
+        except sa.exc.SQLAlchemyError:
+            return None
+
     def identify_entity_types(self, table_names: List[str]) -> Dict[str, EntityType]:
         """Classify tables as users, products, orders, reviews, etc."""
         classifications = {}
@@ -322,30 +412,19 @@ class SchemaAnalyzer:
         
         return classifications
     
-    def _detect_relationships(self, tables: List[Table], inspector) -> List[Relationship]:
-        """Detect table relationships from foreign keys and naming patterns."""
-        relationships = []
-        
-        for table in tables:
-            try:
-                fk_constraints = inspector.get_foreign_keys(table.name)
-                
-                for fk in fk_constraints:
-                    if fk['constrained_columns'] and fk['referred_columns']:
-                        relationship = Relationship(
-                            from_table=table.name,
-                            to_table=fk['referred_table'],
-                            from_column=fk['constrained_columns'][0],
-                            to_column=fk['referred_columns'][0],
-                            relationship_type="many_to_one",
-                            strength=0.9  # High confidence for explicit FKs
-                        )
-                        relationships.append(relationship)
-                        
-            except Exception:
-                continue
-
-        return relationships
+    def _detect_relationships(self, tables: List[Table]) -> List[Relationship]:
+        """One relationship for each foreign key; a composite key is shown by its first column."""
+        return [
+            Relationship(
+                from_table=table.name,
+                to_table=key.to_table,
+                from_column=key.columns[0],
+                to_column=key.to_columns[0],
+                relationship_type="many_to_one",
+                strength=1.0,
+            )
+            for table in tables for key in table.foreign_key_sets
+        ]
 
     def _detect_pii_columns(self, tables: List[Table]) -> List[PIIColumn]:
         """Flag likely-PII columns purely from their names.
@@ -363,7 +442,8 @@ class SchemaAnalyzer:
         return found
 
     async def _detect_business_rules(self, engine: sa.Engine, tables: List[Table],
-                                      metadata_only: bool = False) -> List[BusinessRule]:
+                                      metadata_only: bool = False,
+                                      schema: Optional[str] = None) -> List[BusinessRule]:
         """Infer constraints and patterns from existing data.
 
         metadata_only=True skips this entirely - it is purely data-derived
@@ -378,7 +458,8 @@ class SchemaAnalyzer:
             try:
                 # Sample data for pattern detection
                 with engine.connect() as conn:
-                    query = text(f'SELECT * FROM "{table.name}" LIMIT 100')
+                    query = sa.select(*(sa.column(c.name) for c in table.columns)).select_from(
+                        sa.table(table.name, schema=schema)).limit(100)
                     df = pd.read_sql(query, conn)
                     
                     if not df.empty:

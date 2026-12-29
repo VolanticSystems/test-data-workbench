@@ -149,17 +149,6 @@ class TestMetadataOnlyIssuesZeroDataQueries:
             assert table.row_count is None
 
     @pytest.mark.asyncio
-    async def test_sample_values_are_empty(self, tmp_path):
-        conn_str = _make_db_with_data(tmp_path / "meta3.db")
-        analyzer = SchemaAnalyzer()
-
-        schema_info = await analyzer.analyze_production_schema(conn_str, metadata_only=True)
-
-        for table in schema_info.tables:
-            for column in table.columns:
-                assert column.sample_values == []
-
-    @pytest.mark.asyncio
     async def test_data_derived_business_rules_are_skipped(self, tmp_path):
         conn_str = _make_db_with_data(tmp_path / "meta4.db")
         analyzer = SchemaAnalyzer()

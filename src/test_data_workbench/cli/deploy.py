@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import time
+from typing import Optional
 
 from rich.console import Console
 from rich.live import Live
@@ -16,7 +17,7 @@ from test_data_workbench.adaptation.rapid_deployment import RapidAdapter
 from test_data_workbench.core.models import AdaptationResult
 
 from ._seeding import seed_generation
-from .analyze import print_skipped_tables
+from .analyze import print_skipped_tables, shown
 
 console = Console()
 
@@ -48,18 +49,31 @@ def add_subparser(subparsers: "argparse._SubParsersAction") -> argparse.Argument
             "schema discovery. Row counts are reported as unknown."
         ),
     )
+    parser.add_argument("--schema", help="Database schema to read, if not the default one")
+    parser.add_argument("--force", action="store_true", help="Overwrite files that already exist")
     parser.set_defaults(func=_run)
     return parser
 
 
 def _run(args: argparse.Namespace) -> int:
     seed_generation(args.seed)
-    success = asyncio.run(deploy(args.connection, args.output, args.target_time, args.metadata_only))
+    success = asyncio.run(deploy(args.connection, args.output, args.target_time, args.metadata_only,
+                                 args.schema, args.force))
     return 0 if success else 1
 
 
+def _print_list(title: str, items: list, limit: int = 10) -> None:
+    if not items:
+        return
+    console.print(f"\n[bold yellow]{title}:[/bold yellow]")
+    for item in items[:limit]:
+        console.print(f"  - {shown(item)}")
+    if len(items) > limit:
+        console.print(f"  and {len(items) - limit} more")
+
+
 async def deploy(connection_string: str, output_dir: str, target_time: int = 90,
-                  metadata_only: bool = False) -> bool:
+                  metadata_only: bool = False, schema: Optional[str] = None, force: bool = False) -> bool:
     """Run the full analyze -> generate -> template pipeline with live progress."""
 
     mode_line = "\n[yellow]Mode:[/yellow] metadata-only (no row data accessed)" if metadata_only else ""
@@ -104,7 +118,7 @@ async def deploy(connection_string: str, output_dir: str, target_time: int = 90,
             live.update(render_phase_table(time.time() - start_time))
 
             result: AdaptationResult = await adapter.analyze_and_adapt(
-                connection_string, output_dir, metadata_only=metadata_only
+                connection_string, output_dir, metadata_only=metadata_only, schema=schema, force=force
             )
 
             phase_times = getattr(adapter, "phase_times", {})
@@ -150,10 +164,12 @@ async def deploy(connection_string: str, output_dir: str, target_time: int = 90,
         if result.constraint_check_summary:
             console.print(result.constraint_check_summary)
         print_skipped_tables(result.schema_info, console)
+        _print_list("Needs attention", result.violations)
+        _print_list("Notes", result.warnings)
 
         console.print("\n[bold green]Next steps:[/bold green]")
-        console.print(f"1. Review generated files: [cyan]ls {output_dir}/[/cyan]")
-        console.print(f"2. Validate a generator: [cyan]tdw validate {output_dir}/generators/<file>.py[/cyan]")
+        console.print(f"1. Generate linked data for all tables: [cyan]python {escape(output_dir)}/generate.py[/cyan]")
+        console.print(f"2. Check a generator after editing it: [cyan]tdw validate {escape(output_dir)}/generators/<file>.py[/cyan]")
 
         return True
 
@@ -167,6 +183,6 @@ async def deploy(connection_string: str, output_dir: str, target_time: int = 90,
     if result.errors:
         console.print("\n[bold red]Errors:[/bold red]")
         for error in result.errors:
-            console.print(f"  - {escape(error)}")
+            console.print(f"  - {shown(error)}")
 
     return False

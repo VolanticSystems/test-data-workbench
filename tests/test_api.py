@@ -10,7 +10,7 @@ from test_data_workbench.api.main import app
 @pytest.fixture
 def client():
     """Create a test client for the FastAPI app."""
-    with TestClient(app) as c:
+    with TestClient(app, base_url="http://localhost") as c:
         yield c
 
 
@@ -28,7 +28,8 @@ class TestDevelopmentRunner:
         monkeypatch.setattr(uvicorn, "run", lambda target, **kwargs: targets.append(target))
         monkeypatch.setattr(sys, "argv", ["main.py"])
         monkeypatch.delitem(sys.modules, "test_data_workbench.api.main")
-        runpy.run_module("test_data_workbench.api.main", run_name="__main__")
+        with pytest.raises(SystemExit):
+            runpy.run_module("test_data_workbench.api.main", run_name="__main__")
 
         assert len(targets) == 1
         assert import_from_string(targets[0]).title == "Test Data Workbench API"

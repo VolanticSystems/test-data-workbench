@@ -158,7 +158,7 @@ class TestDeploy:
         assert (out_dir / "config.yaml").exists()
         assert (out_dir / "README.md").exists()
         assert (out_dir / "CONTRIBUTING.md").exists()
-        assert (out_dir / ".env.template").exists()
+        assert (out_dir / "generate.py").exists()
 
         generators_dir = out_dir / "generators"
         assert generators_dir.exists()

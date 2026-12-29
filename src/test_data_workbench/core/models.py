@@ -40,7 +40,14 @@ class Column:
     default: Optional[str] = None
     max_length: Optional[int] = None
     constraints: List[ConstraintType] = field(default_factory=list)
-    sample_values: List[Any] = field(default_factory=list)
+    # Details from reflection. Hand-built columns can leave them out; they are
+    # then read from data_type where possible.
+    kind: str = ""  # type family, such as "string" or "numeric"
+    precision: Optional[int] = None
+    scale: Optional[int] = None
+    enum_values: List[str] = field(default_factory=list)
+    item: Optional["Column"] = None  # element type of an array
+    generated: bool = False  # filled in by the database, so rows must leave it out
     
     @property
     def is_primary_key(self) -> bool:
@@ -49,6 +56,14 @@ class Column:
     @property
     def is_foreign_key(self) -> bool:
         return ConstraintType.FOREIGN_KEY in self.constraints
+
+
+@dataclass
+class ForeignKey:
+    """A foreign key; the columns correspond in order."""
+    columns: List[str]
+    to_table: str
+    to_columns: List[str]
 
 
 @dataclass
@@ -70,7 +85,10 @@ class Table:
     row_count: Optional[int] = 0
     entity_type: EntityType = EntityType.UNKNOWN
     relationships: List[Relationship] = field(default_factory=list)
-    
+    foreign_key_sets: List[ForeignKey] = field(default_factory=list)
+    unique_sets: List[List[str]] = field(default_factory=list)
+    check_constraints: int = 0
+
     @property
     def primary_keys(self) -> List[Column]:
         return [col for col in self.columns if col.is_primary_key]
@@ -178,6 +196,9 @@ class AdaptationResult:
     # passed". None when the check couldn't run (e.g. empty schema) or
     # was skipped after a best-effort failure.
     constraint_check_summary: Optional[str] = None
+    # What the check found wrong, and anything the user should look at.
+    violations: List[str] = field(default_factory=list)
+    warnings: List[str] = field(default_factory=list)
 
 
 @dataclass

@@ -1,817 +1,342 @@
-"""Auto-create appropriate generators from discovered schema."""
+"""Write Python generator source for each table of an analyzed schema.
 
-import re
-from typing import Dict, List, Set, Optional, Any
-from dataclasses import dataclass
+Database names reach the emitted code only through ``repr()`` or as identifiers
+made by :mod:`test_data_workbench.core.identifiers`. That is what stops a table
+or column name from becoming code.
+"""
+
+from dataclasses import dataclass, field, replace
+from typing import Dict, List, Optional
+
 from jinja2 import Template
 
+from test_data_workbench.core.identifiers import class_name, module_names
 from test_data_workbench.core.models import (
-    SchemaInfo, Table, Column, EntityType, BusinessRule,
-    GeneratorConfig, Relationship
+    Column, ForeignKey, GeneratorConfig, Relationship, SchemaInfo, Table,
 )
-from test_data_workbench.core.naming import name_expression
+from test_data_workbench.core.values import is_supported, kind_of, value_expression
 
 
 @dataclass
 class GeneratorSet:
-    """Collection of generated Python classes and their metadata."""
-    generators: Dict[str, str]  # entity_name -> python_code
-    dependencies: Dict[str, List[str]]  # entity_name -> dependency_list
+    """Generated Python source and what is known about it, keyed by table name."""
+    generators: Dict[str, str]
+    dependencies: Dict[str, List[str]]
     configs: Dict[str, GeneratorConfig]
     fallback_generators: Dict[str, str]
+    # Module name for each table: the file name without .py.
+    modules: Dict[str, str] = field(default_factory=dict)
+    warnings: List[str] = field(default_factory=list)
 
 
-@dataclass
-class RelationshipManager:
-    """Manages foreign keys and constraints across generators."""
-    relationships: List[Relationship]
-    dependency_order: List[str]
-    reference_cache: Dict[str, List[Any]]
+_GENERATOR = Template('''\
+{% if uses_json %}import json
+{% endif %}import random
+{% if uses_dates %}from datetime import {{ date_imports }}
+{% endif %}from typing import Any, Dict, List, Optional
+
+from faker import Faker
+
+TABLE = {{ table }}
+{%- if unique %}
+
+# Columns whose combined values may not repeat.
+UNIQUE = {{ unique }}
+{%- endif %}
+
+
+class {{ class_name }}Generator:
+    """Generates rows for the table named in TABLE.
+
+    seed: the same seed gives the same rows.
+    reference_data: rows of the tables that this one refers to, as
+        {table name: [row, ...]}. Without it, foreign keys get placeholder values.
+    """
+
+    def __init__(self, reference_data: Optional[Dict[str, List[Any]]] = None, seed: Optional[int] = None):
+        self.fake = Faker()
+        self.rng = random.Random(seed)
+        if seed is not None:
+            self.fake.seed_instance(seed)
+        self.reference_data = reference_data or {}
+        self._count = 0
+{%- if unique %}
+        self._seen = set()
+{%- endif %}
+{%- if uses_unused %}
+        self._unused = {}
+{%- endif %}
+{%- if self_refs %}
+        self._rows = []
+{%- endif %}
+
+    def generate(self, count: int = 1) -> List[Dict[str, Any]]:
+        """Return the given number of new rows."""
+        return [self._next_row() for _ in range(count)]
+
+    def _next_row(self) -> Dict[str, Any]:
+{%- if unique %}
+        for _ in range(1000):
+            row = self._row(self._count + 1)
+            keys = [(columns, tuple(row[c] for c in columns)) for columns in UNIQUE]
+            keys = [key for key in keys if None not in key[1]]
+            if not any(key in self._seen for key in keys):
+                self._seen.update(keys)
+                break
+        else:
+            raise ValueError(f"{TABLE}: no unused values left for {UNIQUE} after {self._count} rows")
+{%- else %}
+        row = self._row(self._count + 1)
+{%- endif %}
+        self._count += 1
+{%- if self_refs %}
+        self._rows.append(row)
+{%- endif %}
+        return row
+
+    def _row(self, number: int) -> Dict[str, Any]:
+{%- for ref in parents %}
+        {{ ref.variable }} = self.{{ ref.method }}({{ ref.table }}, {{ ref.column }})
+{%- endfor %}
+        row = {
+{%- for column in columns %}
+            {{ column.name }}: {{ column.expression }},
+{%- endfor %}
+        }
+{%- for ref in self_refs %}
+        # Refers to this same table: use an earlier row{% if ref.nullable %}, or none{% else %}, or this one{% endif %}.
+{%- if ref.nullable %}
+        other = self.rng.choice(self._rows) if self._rows and self.rng.random() < 0.7 else None
+{%- for column in ref.columns %}
+        row[{{ column.name }}] = other[{{ column.target }}] if other else None
+{%- endfor %}
+{%- else %}
+        other = self.rng.choice(self._rows) if self._rows else row
+{%- for column in ref.columns %}
+        row[{{ column.name }}] = other[{{ column.target }}]
+{%- endfor %}
+{%- endif %}
+{%- endfor %}
+        return row
+{%- if uses_parent %}
+
+    def _parent(self, table: str, column: str) -> Optional[Dict[str, Any]]:
+        """A random row of a referenced table. Plain values stand for the given column."""
+        rows = self.reference_data.get(table)
+        if not rows:
+            return None
+        row = self.rng.choice(rows)
+        return row if isinstance(row, dict) else {column: row}
+{%- endif %}
+{%- if uses_unused %}
+
+    def _unused_parent(self, table: str, column: str) -> Optional[Dict[str, Any]]:
+        """Like a random row, but each one is used only once."""
+        if not self.reference_data.get(table):
+            return None
+        if table not in self._unused:
+            self._unused[table] = self.rng.sample(self.reference_data[table], len(self.reference_data[table]))
+        if self._count >= len(self._unused[table]):
+            raise ValueError(f"{TABLE}: needs one row of {table} per row, and there are only {self._count}")
+        row = self._unused[table][self._count]
+        return row if isinstance(row, dict) else {column: row}
+{%- endif %}
+{%- if uses_date %}
+
+    def _date(self, first_year: int = 2020, last_year: int = 2024) -> date:
+        start = date(first_year, 1, 1)
+        return start + timedelta(days=self.rng.randrange((date(last_year, 12, 31) - start).days))
+{%- endif %}
+{%- if uses_datetime %}
+
+    def _datetime(self, first_year: int = 2020, last_year: int = 2024) -> datetime:
+        start = datetime(first_year, 1, 1)
+        days = (datetime(last_year, 12, 31) - start).days
+        return start + timedelta(seconds=self.rng.randrange(days * 86400))
+{%- endif %}
+
+
+if __name__ == "__main__":
+    for example in {{ class_name }}Generator(seed=42).generate(5):
+        print(example)
+''')
 
 
 class GeneratorFactory:
-    """Auto-create appropriate generators from discovered schema."""
-    
-    def __init__(self):
-        self.faker_mapping = {
-            'varchar': 'self.fake.text',
-            'text': 'self.fake.text',
-            'integer': 'self.fake.random_int',
-            'bigint': 'self.fake.random_int',
-            'decimal': 'self.fake.pydecimal',
-            'numeric': 'self.fake.pydecimal',
-            'boolean': 'self.fake.boolean',
-            'date': 'self.fake.date',
-            'timestamp': 'self.fake.date_time',
-            'timestamptz': 'self.fake.date_time_this_year',
-            'uuid': 'self.fake.uuid4'
-        }
-        
-        self.entity_specializations = {
-            EntityType.USER: self._create_user_generator,
-            EntityType.CUSTOMER: self._create_customer_generator,
-            EntityType.PRODUCT: self._create_product_generator,
-            EntityType.ORDER: self._create_order_generator,
-            EntityType.REVIEW: self._create_review_generator
-        }
-    
+    """Create a generator for every table of a schema."""
+
     def create_generators_from_schema(self, schema: SchemaInfo) -> GeneratorSet:
-        """Generate Python classes for each discovered entity type."""
-        generators = {}
-        dependencies = {}
-        configs = {}
-        fallbacks = {}
-        
-        # Sort tables by dependency order
-        ordered_tables = self._sort_by_dependencies(schema.tables, schema.relationships)
-        
-        for table in ordered_tables:
+        modules = module_names(table.name for table in schema.tables)
+        result = GeneratorSet({}, {}, {}, {}, modules=modules)
+        analyzed = schema.table_names
+
+        for table in self.sort_by_dependencies(schema.tables, schema.relationships):
+            keys = foreign_keys_of(table, schema)
+            module = modules[table.name]
+            fallback = self._create_simple_fallback(table, module)
+            result.fallback_generators[table.name] = fallback
+            result.dependencies[table.name] = list(dict.fromkeys(key.to_table for key in keys))
+            result.configs[table.name] = GeneratorConfig(entity_type=table.entity_type, table_name=table.name)
+
+            code = self._create_generator(table, keys, module)
             try:
-                # Create specialized generator if entity type is recognized
-                if table.entity_type in self.entity_specializations:
-                    generator_code = self.entity_specializations[table.entity_type](table, schema)
+                compile(code, f"{module}.py", "exec")
+            except (SyntaxError, ValueError) as error:
+                result.warnings.append(f"{table.name}: using a simplified generator ({error})")
+                code = fallback
+            result.generators[table.name] = code
+
+            unsupported = [c.name for c in table.columns if not c.generated and not is_supported(c)]
+            if unsupported:
+                result.warnings.append(
+                    f"{table.name}: no specific support for the type of {', '.join(unsupported)}; "
+                    "check those values")
+            outside = sorted({key.to_table for key in keys} - analyzed)
+            if outside:
+                result.warnings.append(f"{table.name}: refers to {', '.join(outside)}, which was not analyzed")
+            if table.check_constraints:
+                result.warnings.append(
+                    f"{table.name}: {table.check_constraints} CHECK constraint(s) are not taken into account")
+        return result
+
+    def _create_generator(self, table: Table, keys: List[ForeignKey], module: str,
+                          by_type_only: bool = False) -> str:
+        columns = [column for column in table.columns if not column.generated]
+        available = {column.name for column in columns}
+        by_name = {column.name: column for column in columns}
+        keys = [key for key in keys if set(key.columns) <= available]
+        unique = self._unique_sets(table, available)
+
+        parents, self_refs, expressions = [], [], {}
+        for key in keys:
+            fresh = [c for c in key.columns if c not in expressions]
+            if not fresh:
+                continue
+            nullable = all(by_name[c].nullable for c in key.columns)
+            if key.to_table == table.name:
+                self_refs.append({
+                    "nullable": nullable,
+                    "columns": [{"name": repr(c), "target": repr(t)} for c, t in zip(key.columns, key.to_columns)],
+                })
+                expressions.update({c: "None" for c in fresh})
+                continue
+            used_once = any(set(key.columns) == set(columns) for columns in unique)
+            variable = f"parent_{len(parents) + 1}"
+            parents.append({
+                "variable": variable,
+                "method": "_unused_parent" if used_once else "_parent",
+                "table": repr(key.to_table),
+                "column": repr(key.to_columns[0]),
+            })
+            for name, target in zip(key.columns, key.to_columns):
+                if name not in expressions:
+                    column = by_name[name]
+                    placeholder = "None" if nullable else value_expression(_without_name(column))
+                    expressions[name] = f"{variable}[{target!r}] if {variable} else {placeholder}"
+
+        sequence = self._sequence_column(table, expressions)
+        for column in columns:
+            if column.name in expressions:
+                continue
+            if column.name == sequence:
+                expressions[column.name] = "number"
+            else:
+                expressions[column.name] = value_expression(
+                    _without_name(column) if by_type_only else column, table.name)
+
+        # A counter never repeats, so its uniqueness needs no bookkeeping.
+        checked = [columns_ for columns_ in unique
+                   if sequence not in columns_ and not any(
+                       p["method"] == "_unused_parent" and set(columns_) == set(k.columns)
+                       for p, k in zip(parents, [k for k in keys if k.to_table != table.name]))]
+
+        body = "\n".join(expressions.values())
+        uses_datetime = "self._datetime(" in body
+        uses_date = "self._date(" in body
+        imports = [name for name, used in
+                   (("date", uses_date), ("datetime", uses_datetime), ("timedelta", True)) if used]
+        methods = {p["method"] for p in parents}
+        return _GENERATOR.render(
+            table=repr(table.name),
+            class_name=class_name(module),
+            columns=[{"name": repr(c.name), "expression": expressions[c.name]} for c in columns],
+            unique=repr([tuple(columns_) for columns_ in checked]) if checked else "",
+            parents=parents,
+            self_refs=self_refs,
+            uses_parent="_parent" in methods,
+            uses_unused="_unused_parent" in methods,
+            uses_json="json.dumps(" in body,
+            uses_dates=uses_date or uses_datetime,
+            uses_date=uses_date,
+            uses_datetime=uses_datetime,
+            date_imports=", ".join(imports),
+        ) + "\n"
+
+    @staticmethod
+    def _unique_sets(table: Table, available: set) -> List[List[str]]:
+        """The primary key and every unique constraint, as lists of column names."""
+        candidates = [[column.name for column in table.primary_keys]] + [list(s) for s in table.unique_sets]
+        result = []
+        for names in candidates:
+            if names and set(names) <= available and set(names) not in [set(r) for r in result]:
+                result.append(names)
+        return result
+
+    @staticmethod
+    def _sequence_column(table: Table, taken: Dict[str, str]) -> Optional[str]:
+        """The integer key column to number 1, 2, 3 and so on."""
+        for column in table.primary_keys:
+            if kind_of(column) == "integer" and column.name not in taken and not column.generated:
+                return column.name
+        return None
+
+    @staticmethod
+    def _create_simple_fallback(table: Table, module: str = "") -> str:
+        """A generator that looks only at types, for when the full one cannot be used."""
+        module = module or module_names([table.name])[table.name]
+        return GeneratorFactory()._create_generator(table, [], module, by_type_only=True)
+
+    @staticmethod
+    def _to_class_name(table_name: str) -> str:
+        return class_name(module_names([table_name])[table_name])
+
+    @staticmethod
+    def sort_by_dependencies(tables: List[Table], relationships: List[Relationship]) -> List[Table]:
+        """Order tables so that parents come before the tables that refer to them.
+
+        A cycle has no such order; it is broken at the first table reached twice.
+        Uses its own stack, so a long chain of tables cannot exhaust Python's.
+        """
+        by_name = {table.name: table for table in tables}
+        parents = {name: [] for name in by_name}
+        for relationship in relationships:
+            if relationship.from_table in parents and relationship.to_table in by_name:
+                parents[relationship.from_table].append(relationship.to_table)
+
+        ordered, visited = [], set()
+        for start in by_name:
+            stack = [(start, iter(parents[start]))] if start not in visited else []
+            visited.add(start)
+            while stack:
+                name, remaining = stack[-1]
+                parent = next((p for p in remaining if p not in visited), None)
+                if parent is None:
+                    ordered.append(by_name[name])
+                    stack.pop()
                 else:
-                    generator_code = self._create_generic_generator(table, schema)
-                
-                generators[table.name] = generator_code
-                dependencies[table.name] = self._get_table_dependencies(table, schema)
-                configs[table.name] = self._create_generator_config(table)
-                fallbacks[table.name] = self._create_fallback_generator(table)
-                
-            except Exception:
-                # Always provide fallback
-                fallbacks[table.name] = self._create_simple_fallback(table)
-        
-        return GeneratorSet(
-            generators=generators,
-            dependencies=dependencies,
-            configs=configs,
-            fallback_generators=fallbacks
-        )
-    
-    def build_relationship_handlers(self, relationships: List[Relationship]) -> RelationshipManager:
-        """Create foreign key and constraint management system."""
-        dependency_order = self._calculate_dependency_order(relationships)
-        
-        return RelationshipManager(
-            relationships=relationships,
-            dependency_order=dependency_order,
-            reference_cache={}
-        )
-    
-    def _sort_by_dependencies(self, tables: List[Table], relationships: List[Relationship]) -> List[Table]:
-        """Sort tables to generate independent entities first (with cycle detection)."""
-        table_deps = {}
-        for table in tables:
-            deps = [rel.to_table for rel in relationships if rel.from_table == table.name]
-            table_deps[table.name] = deps
+                    visited.add(parent)
+                    stack.append((parent, iter(parents[parent])))
+        return ordered
 
-        # Topological sort with cycle detection
-        sorted_names = []
-        visited = set()
-        in_stack = set()
 
-        def visit(name: str):
-            if name in visited or name not in table_deps:
-                return
-            if name in in_stack:
-                return  # Cycle detected - break it
-            in_stack.add(name)
-            for dep in table_deps[name]:
-                visit(dep)
-            in_stack.discard(name)
-            visited.add(name)
-            sorted_names.append(name)
+def foreign_keys_of(table: Table, schema: SchemaInfo) -> List[ForeignKey]:
+    """A table's foreign keys; single-column relationships fill in for hand-built schemas."""
+    if table.foreign_key_sets:
+        return table.foreign_key_sets
+    return [ForeignKey([r.from_column], r.to_table, [r.to_column])
+            for r in schema.relationships if r.from_table == table.name]
 
-        for table in tables:
-            visit(table.name)
 
-        # Return tables in sorted order
-        table_map = {t.name: t for t in tables}
-        return [table_map[name] for name in sorted_names if name in table_map]
-    
-    def _create_user_generator(self, table: Table, schema: SchemaInfo) -> str:
-        """Create specialized user/customer generator."""
-        template = Template('''
-from faker import Faker
-from typing import Dict, Any, Optional
-import random
-
-class {{ class_name }}Generator:
-    """Generated {{ entity_type }} data generator."""
-
-    def __init__(self, seed: Optional[int] = None):
-        self.fake = Faker()
-        self._generated_emails = set()
-{%- if has_sequential_pk %}
-        self._pk_counter = 0
-{%- endif %}
-        if seed is not None:
-            Faker.seed(seed)
-            random.seed(seed)
-
-    def generate(self, count: int = 1) -> list[dict]:
-        """Generate {{ entity_type }} records."""
-        records = []
-        for _ in range(count):
-            record = {
-{%- for column in columns %}
-                '{{ column.name }}': {{ column.generator }},
-{%- endfor %}
-            }
-            records.append(record)
-        return records
-
-    def _unique_email(self) -> str:
-        """Generate unique email address."""
-        while True:
-            email = self.fake.email()
-            if email not in self._generated_emails:
-                self._generated_emails.add(email)
-                return email
-{%- if has_sequential_pk %}
-
-    def _next_id(self) -> int:
-        """Return the next sequential primary key value."""
-        self._pk_counter += 1
-        return self._pk_counter
-{%- endif %}
-''')
-
-        columns = []
-        for col in table.columns:
-            if self._needs_sequential_pk(col):
-                gen = f"self._next_id()"
-            elif col.is_primary_key and 'id' in col.name.lower():
-                gen = f"self.fake.uuid4()"
-            elif 'email' in col.name.lower():
-                gen = f"self._unique_email()"
-            elif 'name' in col.name.lower():
-                gen = name_expression(col.name, table.name)
-            elif 'phone' in col.name.lower():
-                gen = f"self.fake.phone_number()"
-            else:
-                gen = self._get_column_generator(col, table.name)
-
-            columns.append({'name': col.name, 'generator': gen})
-
-        return template.render(
-            class_name=self._to_class_name(table.name),
-            entity_type=table.entity_type.value,
-            columns=columns,
-            has_sequential_pk=self._table_needs_pk_counter(table)
-        )
-    
-    def _create_product_generator(self, table: Table, schema: SchemaInfo) -> str:
-        """Create specialized product generator.
-
-        A discovered FK relationship (e.g. ``products.category_id ->
-        categories.id``) takes precedence over the name-based 'category'
-        heuristic below: that heuristic predates FK-awareness and hands
-        out a display-only category *label* (e.g. "Electronics"), which
-        is not a valid foreign key value. When the schema has resolved a
-        real relationship for the column, use the actual parent id via
-        ``reference_data`` instead - see ``_fk_relationships_for_table``.
-        """
-        fk_relationships = self._fk_relationships_for_table(table, schema)
-        uses_reference_helper = any(
-            fk_relationships[col.name].to_table != table.name
-            for col in table.columns
-            if col.name in fk_relationships
-        )
-
-        template = Template('''
-from faker import Faker
-from typing import Dict, Any, Optional, List
-import random
-
-class {{ class_name }}Generator:
-    """Generated {{ entity_type }} data generator."""
-
-    def __init__(self, {% if uses_reference_helper %}reference_data: Dict[str, List[Any]] = None, {% endif %}seed: Optional[int] = None):
-        self.fake = Faker()
-        self.categories = ['Electronics', 'Clothing', 'Home', 'Sports', 'Books']
-{%- if uses_reference_helper %}
-        self.reference_data = reference_data or {}
-{%- endif %}
-{%- if has_sequential_pk %}
-        self._pk_counter = 0
-{%- endif %}
-        if seed is not None:
-            Faker.seed(seed)
-            random.seed(seed)
-
-    def generate(self, count: int = 1) -> list[dict]:
-        """Generate {{ entity_type }} records."""
-        records = []
-        for _ in range(count):
-            record = {
-{%- for column in columns %}
-                '{{ column.name }}': {{ column.generator }},
-{%- endfor %}
-            }
-            records.append(record)
-        return records
-{%- if uses_reference_helper %}
-
-    def _get_reference_id(self, table_name: str) -> Any:
-        """Get a random id from a referenced parent table's generated values."""
-        if table_name in self.reference_data and self.reference_data[table_name]:
-            return random.choice(self.reference_data[table_name])
-        return None
-{%- endif %}
-{%- if has_sequential_pk %}
-
-    def _next_id(self) -> int:
-        """Return the next sequential primary key value."""
-        self._pk_counter += 1
-        return self._pk_counter
-{%- endif %}
-''')
-
-        columns = []
-        for col in table.columns:
-            if self._needs_sequential_pk(col):
-                gen = f"self._next_id()"
-            elif col.name in fk_relationships and fk_relationships[col.name].to_table != table.name:
-                gen = f"self._get_reference_id('{fk_relationships[col.name].to_table}')"
-            elif 'name' in col.name.lower() or 'title' in col.name.lower():
-                gen = f"self.fake.catch_phrase()"
-            elif 'price' in col.name.lower():
-                gen = f"round(random.uniform(10, 1000), 2)"
-            elif 'category' in col.name.lower():
-                gen = f"random.choice(self.categories)"
-            elif 'description' in col.name.lower():
-                gen = f"self.fake.text(max_nb_chars=200)"
-            else:
-                gen = self._get_column_generator(col, table.name)
-
-            columns.append({'name': col.name, 'generator': gen})
-
-        return template.render(
-            class_name=self._to_class_name(table.name),
-            entity_type=table.entity_type.value,
-            columns=columns,
-            has_sequential_pk=self._table_needs_pk_counter(table),
-            uses_reference_helper=uses_reference_helper,
-        )
-    
-    def _create_order_generator(self, table: Table, schema: SchemaInfo) -> str:
-        """Create specialized order generator with dependencies."""
-        template = Template('''
-from faker import Faker
-from typing import Dict, Any, Optional, List
-import random
-from datetime import datetime, timedelta
-
-class {{ class_name }}Generator:
-    """Generated {{ entity_type }} data generator with dependencies."""
-
-    def __init__(self, reference_data: Dict[str, List[Any]] = None, seed: Optional[int] = None):
-        self.fake = Faker()
-        self.reference_data = reference_data or {}
-        self.statuses = ['pending', 'processing', 'shipped', 'delivered', 'cancelled']
-{%- if has_sequential_pk %}
-        self._pk_counter = 0
-{%- endif %}
-        if seed is not None:
-            Faker.seed(seed)
-            random.seed(seed)
-
-    def generate(self, count: int = 1) -> list[dict]:
-        """Generate {{ entity_type }} records."""
-        records = []
-        for _ in range(count):
-            record = {
-{%- for column in columns %}
-                '{{ column.name }}': {{ column.generator }},
-{%- endfor %}
-            }
-            records.append(record)
-        return records
-
-    def _get_reference_id(self, table_name: str) -> Any:
-        """Get random ID from reference table."""
-        if table_name in self.reference_data and self.reference_data[table_name]:
-            return random.choice(self.reference_data[table_name])
-        return self.fake.uuid4()  # Fallback
-{%- if has_sequential_pk %}
-
-    def _next_id(self) -> int:
-        """Return the next sequential primary key value."""
-        self._pk_counter += 1
-        return self._pk_counter
-{%- endif %}
-''')
-
-        columns = []
-        for col in table.columns:
-            if self._needs_sequential_pk(col):
-                gen = f"self._next_id()"
-            elif col.is_foreign_key:
-                # Try to infer referenced table from column name
-                ref_table = self._infer_reference_table(col.name)
-                gen = f"self._get_reference_id('{ref_table}')"
-            elif 'status' in col.name.lower():
-                gen = f"random.choice(self.statuses)"
-            elif 'total' in col.name.lower() or 'amount' in col.name.lower():
-                gen = f"round(random.uniform(20, 500), 2)"
-            else:
-                gen = self._get_column_generator(col, table.name)
-
-            columns.append({'name': col.name, 'generator': gen})
-
-        return template.render(
-            class_name=self._to_class_name(table.name),
-            entity_type=table.entity_type.value,
-            columns=columns,
-            has_sequential_pk=self._table_needs_pk_counter(table)
-        )
-    
-    def _create_customer_generator(self, table: Table, schema: SchemaInfo) -> str:
-        """Alias for user generator."""
-        return self._create_user_generator(table, schema)
-    
-    def _create_review_generator(self, table: Table, schema: SchemaInfo) -> str:
-        """Create specialized review generator."""
-        template = Template('''
-from faker import Faker
-from typing import Dict, Any, Optional, List
-import random
-
-class {{ class_name }}Generator:
-    """Generated {{ entity_type }} data generator."""
-
-    def __init__(self, reference_data: Dict[str, List[Any]] = None, seed: Optional[int] = None):
-        self.fake = Faker()
-        self.reference_data = reference_data or {}
-{%- if has_sequential_pk %}
-        self._pk_counter = 0
-{%- endif %}
-        if seed is not None:
-            Faker.seed(seed)
-            random.seed(seed)
-
-    def generate(self, count: int = 1) -> list[dict]:
-        """Generate {{ entity_type }} records."""
-        records = []
-        for _ in range(count):
-            rating = random.randint(1, 5)
-            record = {
-{%- for column in columns %}
-                '{{ column.name }}': {{ column.generator }},
-{%- endfor %}
-            }
-            records.append(record)
-        return records
-
-    def _get_reference_id(self, table_name: str) -> Any:
-        """Get random ID from reference table."""
-        if table_name in self.reference_data and self.reference_data[table_name]:
-            return random.choice(self.reference_data[table_name])
-        return self.fake.uuid4()
-{%- if has_sequential_pk %}
-
-    def _next_id(self) -> int:
-        """Return the next sequential primary key value."""
-        self._pk_counter += 1
-        return self._pk_counter
-{%- endif %}
-''')
-
-        columns = []
-        for col in table.columns:
-            if self._needs_sequential_pk(col):
-                gen = f"self._next_id()"
-            elif col.is_foreign_key:
-                ref_table = self._infer_reference_table(col.name)
-                gen = f"self._get_reference_id('{ref_table}')"
-            elif 'rating' in col.name.lower():
-                gen = f"rating"
-            elif 'comment' in col.name.lower() or 'review' in col.name.lower():
-                gen = f"self.fake.text(max_nb_chars=300)"
-            else:
-                gen = self._get_column_generator(col, table.name)
-
-            columns.append({'name': col.name, 'generator': gen})
-
-        return template.render(
-            class_name=self._to_class_name(table.name),
-            entity_type=table.entity_type.value,
-            columns=columns,
-            has_sequential_pk=self._table_needs_pk_counter(table)
-        )
-    
-    def _create_generic_generator(self, table: Table, schema: SchemaInfo) -> str:
-        """Create generic generator for unknown entity types.
-
-        A generic table has none of the hand-written FK-awareness the
-        specialized order/review templates do, so foreign keys are
-        resolved generically here from the schema's declared
-        relationships instead of an unrelated random int:
-
-        - A column with a relationship to a *different* table draws its
-          value from that parent's generated ids via ``reference_data``,
-          threaded in exactly the way the order/review generators expect
-          it (see ``adaptation.constraint_check.generate_sample_dataset``
-          and ``rapid_deployment`` for how it gets populated).
-        - A column whose relationship targets THIS SAME table (a
-          self-referential FK, e.g. ``categories.parent_id ->
-          categories.id``) draws from ids already generated earlier in
-          this same batch, or is left null - there is no earlier row to
-          point at yet for the first one(s).
-        - An FK-flagged column with no explicit discovered relationship
-          falls back to the same name-based table guess the order/review
-          templates use, so it still gets a plausible-looking value.
-        """
-        fk_relationships = self._fk_relationships_for_table(table, schema)
-        pk_column = table.primary_keys[0] if table.primary_keys else None
-
-        columns = []
-        uses_reference_helper = False
-        uses_self_reference_helper = False
-        self_ref_targets: List[str] = []
-
-        for col in table.columns:
-            if self._needs_sequential_pk(col):
-                gen = "self._next_id()"
-            elif col.name in fk_relationships:
-                rel = fk_relationships[col.name]
-                if rel.to_table == table.name:
-                    gen = f"self._self_reference_id('{rel.to_column}', {col.nullable})"
-                    uses_self_reference_helper = True
-                    if rel.to_column not in self_ref_targets:
-                        self_ref_targets.append(rel.to_column)
-                else:
-                    gen = f"self._get_reference_id('{rel.to_table}')"
-                    uses_reference_helper = True
-            elif col.is_foreign_key:
-                ref_table = self._infer_reference_table(col.name)
-                gen = f"self._get_reference_id('{ref_table}')"
-                uses_reference_helper = True
-            else:
-                gen = self._get_column_generator(col, table.name)
-            columns.append({'name': col.name, 'generator': gen})
-
-        template = Template('''
-from faker import Faker
-from typing import Dict, Any, Optional, List
-import random
-
-class {{ class_name }}Generator:
-    """Generated generic data generator."""
-
-    def __init__(self, {% if has_relations %}reference_data: Dict[str, List[Any]] = None, {% endif %}seed: Optional[int] = None):
-        self.fake = Faker()
-{%- if has_relations %}
-        self.reference_data = reference_data or {}
-{%- endif %}
-{%- if has_sequential_pk %}
-        self._pk_counter = 0
-{%- endif %}
-{%- if uses_self_reference_helper %}
-        self._self_generated: Dict[str, list] = {}
-{%- endif %}
-        if seed is not None:
-            Faker.seed(seed)
-            random.seed(seed)
-
-    def generate(self, count: int = 1) -> list[dict]:
-        """Generate generic records."""
-        records = []
-        for _ in range(count):
-            record = {
-{%- for column in columns %}
-                '{{ column.name }}': {{ column.generator }},
-{%- endfor %}
-            }
-            records.append(record)
-{%- if uses_self_reference_helper %}
-{%- for target in self_ref_targets %}
-            self._self_generated.setdefault('{{ target }}', []).append(record.get('{{ target }}'))
-{%- endfor %}
-{%- endif %}
-        return records
-{%- if uses_reference_helper %}
-
-    def _get_reference_id(self, table_name: str) -> Any:
-        """Get a random id from a referenced parent table's generated values."""
-        if table_name in self.reference_data and self.reference_data[table_name]:
-            return random.choice(self.reference_data[table_name])
-        return None
-{%- endif %}
-{%- if uses_self_reference_helper %}
-
-    def _self_reference_id(self, target_column: str, nullable: bool) -> Any:
-        """Pick a value already generated earlier in this batch for a
-        self-referential foreign key, or None for the first row(s)
-        (roots), when the column is nullable."""
-        prior = self._self_generated.get(target_column) or []
-        if prior and (not nullable or random.random() < 0.7):
-            return random.choice(prior)
-        if nullable:
-            return None
-{%- if has_sequential_pk %}
-        return self._pk_counter if target_column == '{{ pk_column_name }}' else None
-{%- else %}
-        return None
-{%- endif %}
-{%- endif %}
-{%- if has_sequential_pk %}
-
-    def _next_id(self) -> int:
-        """Return the next sequential primary key value."""
-        self._pk_counter += 1
-        return self._pk_counter
-{%- endif %}
-''')
-
-        return template.render(
-            class_name=self._to_class_name(table.name),
-            columns=columns,
-            has_sequential_pk=self._table_needs_pk_counter(table),
-            has_relations=uses_reference_helper or uses_self_reference_helper,
-            uses_reference_helper=uses_reference_helper,
-            uses_self_reference_helper=uses_self_reference_helper,
-            self_ref_targets=self_ref_targets,
-            pk_column_name=pk_column.name if pk_column else None,
-        )
-    
-    def _is_integer_column(self, column: Column) -> bool:
-        """True if the column's declared type is in the integer family
-        (integer, bigint, smallint, int4, ...)."""
-        return 'int' in column.data_type.lower()
-
-    def _needs_sequential_pk(self, column: Column) -> bool:
-        """True if this column is an integer-typed primary key and should
-        therefore get a contiguous sequence (1, 2, 3, ...) instead of a
-        random or uuid value. Non-integer primary keys (uuid, string,
-        etc.) are left to their existing type/name-based strategy."""
-        return column.is_primary_key and self._is_integer_column(column)
-
-    def _table_needs_pk_counter(self, table: Table) -> bool:
-        """True if any column in the table needs the sequential-id counter,
-        used to decide whether to emit the counter machinery at all."""
-        return any(self._needs_sequential_pk(col) for col in table.columns)
-
-    def _temporal_kind(self, column_name: str) -> Optional[str]:
-        """Classify a column NAME as temporal, independent of its declared
-        database type.
-
-        Returns ``'date'`` for date-only names (bare ``date``, or a
-        ``*_date`` suffix like ``birth_date``), ``'datetime'`` for names
-        implying a timestamp (``*_at`` such as ``created_at``/
-        ``updated_at``/``deleted_at``, or bare ``timestamp``/
-        ``datetime``), and ``None`` when the name doesn't match a
-        well-known temporal pattern.
-
-        Deliberately conservative and suffix/token based (not a bare
-        substring check) so that e.g. ``update_flag`` or ``validated``
-        - which contain "date" as a substring - are not misclassified.
-        """
-        name = column_name.lower()
-        if name in ('timestamp', 'datetime'):
-            return 'datetime'
-        if 'timestamp' in name or 'datetime' in name:
-            return 'datetime'
-        if name == 'date':
-            return 'date'
-
-        tokens = [t for t in re.split(r'[_\-]+', name) if t]
-        if not tokens:
-            return None
-        if tokens[-1] == 'at':
-            return 'datetime'
-        if tokens[-1] == 'date':
-            return 'date'
-        return None
-
-    def _temporal_generator_for(self, column_name: str) -> str:
-        """Faker call for a name-detected temporal column."""
-        kind = self._temporal_kind(column_name)
-        return 'self.fake.date()' if kind == 'date' else 'self.fake.date_time()'
-
-    def _get_column_generator(self, column: Column, table_name: str = "") -> str:
-        """Map column type to appropriate Faker method."""
-        col_type = column.data_type.lower()
-
-        # Handle specific patterns in column names
-        col_name_lower = column.name.lower()
-
-        if 'email' in col_name_lower:
-            return 'self.fake.email()'
-        elif 'phone' in col_name_lower:
-            return 'self.fake.phone_number()'
-        elif 'name' in col_name_lower:
-            return name_expression(column.name, table_name)
-        elif 'address' in col_name_lower:
-            return 'self.fake.address()'
-        elif 'city' in col_name_lower:
-            return 'self.fake.city()'
-        elif 'country' in col_name_lower:
-            return 'self.fake.country()'
-        elif 'url' in col_name_lower:
-            return 'self.fake.url()'
-
-        # Map by data type
-        for db_type, faker_method in self.faker_mapping.items():
-            if db_type in col_type:
-                # A generic textual type can't tell us whether this is
-                # really a timestamp - SQLite in particular stores dates
-                # with TEXT affinity. Defer to name-based detection before
-                # accepting the generic varchar/text mapping.
-                if db_type in ('varchar', 'text') and self._temporal_kind(column.name):
-                    return self._temporal_generator_for(column.name)
-                return faker_method + '()'
-
-        # Default fallback - also check name-based temporal detection
-        # before generating lorem-ipsum text for a column the type map
-        # didn't recognize at all.
-        if self._temporal_kind(column.name):
-            return self._temporal_generator_for(column.name)
-        return 'self.fake.text(max_nb_chars=50)'
-    
-    def _create_fallback_generator(self, table: Table) -> str:
-        """Create simple fallback generator that always works."""
-        template = Template('''
-import random
-import string
-from datetime import datetime, timedelta
-from typing import Optional
-
-class {{ class_name }}FallbackGenerator:
-    """Simple fallback generator - always works."""
-
-    def __init__(self, seed: Optional[int] = None):
-{%- if has_sequential_pk %}
-        self._pk_counter = 0
-{%- endif %}
-        if seed is not None:
-            random.seed(seed)
-
-    def generate(self, count: int = 1) -> list[dict]:
-        """Generate basic records."""
-        records = []
-        for _ in range(count):
-            record = {
-{%- for column in columns %}
-                '{{ column.name }}': {{ column.generator }},
-{%- endfor %}
-            }
-            records.append(record)
-        return records
-{%- if has_sequential_pk %}
-
-    def _next_id(self) -> int:
-        """Return the next sequential primary key value."""
-        self._pk_counter += 1
-        return self._pk_counter
-{%- endif %}
-''')
-
-        columns = []
-        for col in table.columns:
-            if self._needs_sequential_pk(col):
-                gen = f"self._next_id()"
-            elif 'int' in col.data_type.lower():
-                gen = f"random.randint(1, 1000)"
-            elif 'bool' in col.data_type.lower():
-                gen = f"random.choice([True, False])"
-            elif 'date' in col.data_type.lower() or 'time' in col.data_type.lower() or self._temporal_kind(col.name):
-                # A random-but-seeded timestamp within 2024, instead of the
-                # wall-clock time - keeps generated records reproducible for
-                # a given seed instead of drifting with every run. Also
-                # catches name-detected temporal columns (created_at, etc.)
-                # declared with a generic string type, which would otherwise
-                # fall through to the random-letters branch below.
-                gen = f"datetime(2024, 1, 1) + timedelta(seconds=random.randint(0, 31536000))"
-            else:
-                gen = f"''.join(random.choices(string.ascii_letters, k=10))"
-
-            columns.append({'name': col.name, 'generator': gen})
-
-        return template.render(
-            class_name=self._to_class_name(table.name),
-            columns=columns,
-            has_sequential_pk=self._table_needs_pk_counter(table)
-        )
-
-    def _create_simple_fallback(self, table: Table) -> str:
-        """Ultra-simple fallback for critical failures."""
-        table_name = table.name
-        return f'''
-def generate_{table_name}(count=1):
-    return [{{"id": i, "data": f"sample_{table_name}_{{i}}"}} for i in range(count)]
-'''
-    
-    def _get_table_dependencies(self, table: Table, schema: SchemaInfo) -> List[str]:
-        """Get list of tables this table depends on."""
-        dependencies = []
-        for rel in schema.relationships:
-            if rel.from_table == table.name:
-                dependencies.append(rel.to_table)
-        return dependencies
-    
-    def _create_generator_config(self, table: Table) -> GeneratorConfig:
-        """Create configuration for generator."""
-        return GeneratorConfig(
-            entity_type=table.entity_type,
-            table_name=table.name,
-            dependencies=[]
-        )
-    
-    def _calculate_dependency_order(self, relationships: List[Relationship]) -> List[str]:
-        """Calculate order to generate data respecting dependencies (with cycle detection)."""
-        deps = {}
-        for rel in relationships:
-            if rel.from_table not in deps:
-                deps[rel.from_table] = []
-            deps[rel.from_table].append(rel.to_table)
-
-        # Topological sort with cycle detection
-        order = []
-        visited = set()
-        in_stack = set()
-
-        def visit(table: str):
-            if table in visited:
-                return
-            if table in in_stack:
-                return  # Cycle detected - break it
-            in_stack.add(table)
-            for dep in deps.get(table, []):
-                visit(dep)
-            in_stack.discard(table)
-            visited.add(table)
-            order.append(table)
-
-        for table in deps:
-            visit(table)
-
-        return order
-    
-    def _to_class_name(self, table_name: str) -> str:
-        """Convert table name to PascalCase class name."""
-        return ''.join(word.capitalize() for word in table_name.split('_'))
-    
-    def _infer_reference_table(self, column_name: str) -> str:
-        """Infer referenced table from foreign key column name."""
-        # Common patterns: user_id -> users, product_id -> products
-        if column_name.endswith('_id'):
-            base = column_name[:-3]
-            return base + 's' if not base.endswith('s') else base
-        return 'unknown_table'
-
-    def _fk_relationships_for_table(self, table: Table, schema: SchemaInfo) -> Dict[str, Relationship]:
-        """Map this table's FK column name -> its declared Relationship,
-        for every column the schema analyzer resolved an explicit
-        relationship for. Used to draw a real ``to_table``/``to_column``
-        instead of guessing a parent table name from the column's own
-        name (see :meth:`_infer_reference_table`), and to detect the
-        self-referential case (``rel.to_table == table.name``, e.g.
-        ``categories.parent_id -> categories.id``)."""
-        return {
-            rel.from_column: rel
-            for rel in schema.relationships
-            if rel.from_table == table.name
-        }
+def _without_name(column: Column) -> Column:
+    """A copy whose value depends on the type alone."""
+    return replace(column, name="value")

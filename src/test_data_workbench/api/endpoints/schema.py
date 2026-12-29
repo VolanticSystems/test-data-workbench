@@ -1,147 +1,88 @@
 """Schema analysis endpoints."""
 
-import logging
+import asyncio
 import time
+
 from fastapi import APIRouter, HTTPException
 
-from ..analyses import StoredAnalysis, analyses
+from ..analyses import AmbiguousName, StoredAnalysis, analyses
 from ..models import SchemaAnalysisRequest, SchemaAnalysisResponse
-from test_data_workbench.adaptation.schema_analyzer import SchemaAnalyzer, SchemaDiscoveryError, discovery_problem
+from test_data_workbench.adaptation.schema_analyzer import SchemaAnalyzer, discovery_problem
 
 router = APIRouter()
-logger = logging.getLogger(__name__)
+
+
+# Handlers that do blocking work are plain functions. FastAPI runs those in a
+# thread, so a slow database does not stop the server from answering others.
 
 @router.post("/analyze", response_model=SchemaAnalysisResponse)
-async def analyze_production_schema(request: SchemaAnalysisRequest):
+def analyze_production_schema(request: SchemaAnalysisRequest):
     """
-    Analyze unknown database schema and return generator strategy.
-    
-    This endpoint performs rapid schema analysis to understand the structure
-    of an unknown production database for test data generation.
-    """
-    
-    try:
-        logger.info(f"Starting schema analysis for database")
-        
-        # Check cache first
-        cached = analyses.get(request.connection.connection_string)
-        if cached:
-            logger.info("Returning cached schema analysis")
-            return cached.response
-        
-        # Perform analysis
-        started = time.perf_counter()
-        analyzer = SchemaAnalyzer()
-        schema_info = await analyzer.analyze_production_schema(
-            request.connection.connection_string
-        )
-        
-        # The analyzer reports a failed connection as an empty schema with an error.
-        problem = discovery_problem(schema_info)
-        if problem:
-            raise SchemaDiscoveryError(problem)
+    Read a database's structure and remember it for later requests.
 
-        # Count entity types
-        entity_type_counts = {}
-        for table in schema_info.tables:
-            entity_type = table.entity_type.value
-            entity_type_counts[entity_type] = entity_type_counts.get(entity_type, 0) + 1
-        
-        # Create response
-        response = SchemaAnalysisResponse(
-            success=True,
-            database_name=schema_info.database_name,
-            tables_found=len(schema_info.tables),
-            entity_types=entity_type_counts,
-            relationships_detected=len(schema_info.relationships),
-            analysis_time=time.perf_counter() - started,
-            analysis_metadata=schema_info.analysis_metadata
-        )
-        
-        # Cache the result
-        analyses.add(request.connection.connection_string, StoredAnalysis(schema_info, response))
-        
-        logger.info(f"Schema analysis completed: {response.tables_found} tables, "
-                   f"{response.relationships_detected} relationships")
-        
-        return response
-        
-    except Exception as e:
-        logger.error(f"Schema analysis failed: {str(e)}")
-        
-        # Return fallback response for system resilience
+    Always reads the database again, so changes to it are picked up. A database
+    that cannot be read gives `success: false` with the reason in
+    `analysis_metadata.error`.
+    """
+    started = time.perf_counter()
+    connection_string = request.connection.connection_string.get_secret_value()
+    schema = asyncio.run(SchemaAnalyzer().analyze_production_schema(
+        connection_string,
+        metadata_only=request.metadata_only,
+        schema=request.database_schema,
+        timeout=request.connection.timeout,
+    ))
+    elapsed = time.perf_counter() - started
+
+    problem = discovery_problem(schema)
+    if problem:
         return SchemaAnalysisResponse(
-            success=False,
-            database_name="unknown",
-            tables_found=0,
-            entity_types={},
-            relationships_detected=0,
-            analysis_time=0.0,
-            analysis_metadata={
-                "error": str(e),
-                "fallback_mode": True,
-                "recommendation": "Check connection string and database accessibility"
-            }
-        )
+            success=False, analysis_id=None, database_name="unknown", tables_found=0, entity_types={},
+            relationships_detected=0, analysis_time=elapsed, analysis_metadata={"error": problem})
 
-@router.get("/analyze/{database_name}", response_model=SchemaAnalysisResponse)
-async def get_cached_analysis(database_name: str):
-    """
-    Retrieve previously cached schema analysis results.
-    
-    Use this endpoint to get analysis results without re-analyzing the database.
-    """
-    
-    # Search cache for database name
-    cached = analyses.find(database_name)
-    if cached:
-        logger.info(f"Retrieved cached analysis for {database_name}")
-        return cached.response
-    
-    raise HTTPException(
-        status_code=404, 
-        detail=f"No cached analysis found for database '{database_name}'. "
-               "Run POST /analyze first to analyze the schema."
+    entity_types = {}
+    for table in schema.tables:
+        entity_types[table.entity_type.value] = entity_types.get(table.entity_type.value, 0) + 1
+
+    response = SchemaAnalysisResponse(
+        success=True,
+        analysis_id=analyses.new_id(),
+        database_name=schema.database_name,
+        tables_found=len(schema.tables),
+        entity_types=entity_types,
+        relationships_detected=len(schema.relationships),
+        analysis_time=elapsed,
+        analysis_metadata=schema.analysis_metadata,
     )
+    analyses.add((connection_string, request.database_schema), StoredAnalysis(schema, response))
+    return response
+
+
+@router.get("/analyze/{name_or_id}", response_model=SchemaAnalysisResponse)
+def get_cached_analysis(name_or_id: str):
+    """Return a remembered analysis by its id or database name."""
+    try:
+        found = analyses.find(name_or_id)
+    except AmbiguousName as error:
+        raise HTTPException(status_code=409, detail=str(error))
+    if found is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"No analysis found for '{name_or_id}'. Run POST /v4/schema/analyze first.")
+    return found.response
+
 
 @router.delete("/analyze/cache")
-async def clear_analysis_cache():
-    """
-    Clear all cached schema analysis results.
-    
-    Use this endpoint to force fresh analysis on next request.
-    """
-    cache_size = analyses.clear()
-    
-    logger.info(f"Cleared {cache_size} cached schema analyses")
-    
-    return {
-        "message": f"Cleared {cache_size} cached analyses",
-        "cache_now_empty": True
-    }
+def clear_analysis_cache():
+    """Forget all remembered analyses."""
+    return {"message": f"Cleared {analyses.clear()} cached analyses", "cache_now_empty": True}
+
 
 @router.get("/status")
-async def schema_analysis_status():
-    """
-    Get status of schema analysis system.
-    
-    Returns information about cached analyses and system health.
-    """
-    
-    cache_info = {
-        "cached_analyses": len(analyses),
-        "databases_analyzed": analyses.names()
-    }
-    
+def schema_analysis_status():
+    """How many analyses are remembered, and of which databases."""
     return {
         "status": "operational",
         "feature": "schema_analysis",
-        "cache_info": cache_info,
-        "capabilities": [
-            "PostgreSQL schema analysis",
-            "Entity type classification",
-            "Relationship detection",
-            "Business rule inference",
-            "Rapid mode (30 second target)"
-        ]
+        "cache_info": {"cached_analyses": len(analyses), "databases_analyzed": analyses.names()},
     }

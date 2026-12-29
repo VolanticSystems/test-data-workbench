@@ -1,103 +1,100 @@
-"""FastAPI application for Test Data Workbench."""
+"""FastAPI application for Test Data Workbench.
 
+The API has no authentication. It connects to databases and writes files for
+whoever can reach it, so it is meant for the machine it runs on. It answers
+only requests addressed to this machine, which also keeps web pages from
+reaching it through a host name that points here.
+"""
+
+import argparse
+import ipaddress
 import logging
+import os
 import time
 from contextlib import asynccontextmanager
+
+import uvicorn
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-import uvicorn
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from test_data_workbench import __version__
+from test_data_workbench.core.defensive_manager import DefensiveGeneratorManager
+from test_data_workbench.core.feature_flags import FeatureFlags
 
-from .models import *
 from .endpoints import (
-    schema_router, generator_router, template_router,
-    validation_router, deployment_router
+    deployment_router, generator_router, schema_router, template_router, validation_router,
 )
+from .models import HealthCheckResponse
 
-# Global state for tracking system health
+logger = logging.getLogger(__name__)
 startup_time = time.time()
 request_count = 0
 
+# Other host names the server may be addressed by, separated by commas.
+_extra_hosts = [host.strip() for host in os.environ.get("TDW_ALLOWED_HOSTS", "").split(",") if host.strip()]
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Manage application lifecycle."""
-    # Startup
-    logging.info("Test Data Workbench API starting up")
-    
-    # Initialize core systems
-    from test_data_workbench.core.feature_flags import FeatureFlags
-    from test_data_workbench.core.defensive_manager import DefensiveGeneratorManager
-    
     app.state.feature_flags = FeatureFlags()
     app.state.defensive_manager = DefensiveGeneratorManager(app.state.feature_flags)
-    
-    logging.info("Core systems initialized")
     yield
-    
-    # Shutdown
-    logging.info("Test Data Workbench API shutting down")
 
-# Create FastAPI app
+
 app = FastAPI(
     title="Test Data Workbench API",
     description="Analyzes a database schema and generates Python test data generators for it.",
     version=__version__,
-    docs_url="/docs",
-    redoc_url="/redoc",
-    lifespan=lifespan
+    lifespan=lifespan,
 )
 
-# Allow browser front ends running on this machine
+# Browser front ends running on this machine.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://localhost:8080"],  # Add your frontend URLs
+    allow_origins=["http://localhost:3000", "http://localhost:8080"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", *_extra_hosts])
 
-# Request tracking middleware
+
 @app.middleware("http")
 async def track_requests(request, call_next):
-    """Track request metrics for system health."""
+    """Count requests and report how long each took."""
     global request_count
     request_count += 1
-    
-    start_time = time.time()
+    started = time.time()
     response = await call_next(request)
-    process_time = time.time() - start_time
-    
-    # Add timing header
-    response.headers["X-Process-Time"] = str(process_time)
+    response.headers["X-Process-Time"] = str(time.time() - started)
     return response
 
-# Include routers
+
 app.include_router(schema_router, prefix="/v4/schema", tags=["Schema Analysis"])
 app.include_router(generator_router, prefix="/v4/generators", tags=["Generator Creation"])
 app.include_router(template_router, prefix="/v4/templates", tags=["Templates"])
 app.include_router(validation_router, prefix="/v4/validation", tags=["Quality Gates"])
 app.include_router(deployment_router, prefix="/v4/deployment", tags=["Rapid Deployment"])
 
-# Root endpoint
+
 @app.get("/", response_model=dict)
 async def root():
-    """Welcome message and system overview."""
-    uptime = time.time() - startup_time
-    
+    """What this server is, and where its main endpoints are."""
     return {
         "message": "Test Data Workbench API",
         "version": __version__,
         "status": "operational",
-        "uptime_seconds": round(uptime, 2),
+        "uptime_seconds": round(time.time() - startup_time, 2),
         "requests_served": request_count,
         "capabilities": [
             "Schema analysis",
             "Generator creation",
             "Test data generation",
             "Generator validation",
-            "Starting templates"
+            "Starting templates",
         ],
         "endpoints": {
             "schema_analysis": "/v4/schema/analyze",
@@ -107,96 +104,104 @@ async def root():
             "validate_generator": "/v4/validation/validate-contribution",
             "templates": "/v4/templates/list",
             "health_check": "/health",
-            "documentation": "/docs"
-        }
+            "documentation": "/docs",
+        },
     }
 
-# Health check endpoint
+
 @app.get("/health", response_model=HealthCheckResponse)
 async def health_check():
-    """Comprehensive health check for system monitoring."""
-    uptime = time.time() - startup_time
-    
-    # Check feature flags
-    feature_flags = getattr(app.state, 'feature_flags', None)
-    enabled_features = list(feature_flags.enabled_features) if feature_flags else []
-    
-    # Check defensive manager
-    defensive_manager = getattr(app.state, 'defensive_manager', None)
-    health_report = defensive_manager.get_health_report() if defensive_manager else {}
-    
+    """Whether the server is up, for monitoring."""
+    flags = getattr(app.state, "feature_flags", None)
+    manager = getattr(app.state, "defensive_manager", None)
+    report = manager.get_health_report() if manager else {}
     return HealthCheckResponse(
         status="healthy",
         version=__version__,
-        uptime=uptime,
-        features_enabled=enabled_features,
+        uptime=time.time() - startup_time,
+        features_enabled=sorted(flags.enabled_features) if flags else [],
         system_info={
             "requests_served": request_count,
-            "registered_generators": health_report.get("registered_generators", 0),
-            "error_counts": health_report.get("error_counts", {}),
-            "performance_averages": health_report.get("performance_averages", {})
-        }
+            "registered_generators": report.get("registered_generators", 0),
+            "error_counts": report.get("error_counts", {}),
+            "performance_averages": report.get("performance_averages", {}),
+        },
     )
 
-# Error handlers
+
 @app.exception_handler(404)
 async def not_found_handler(request, exc):
-    """Custom 404 handler with helpful information."""
+    """Pass on an endpoint's own explanation; otherwise list the endpoints."""
+    detail = getattr(exc, "detail", None)
+    if detail and detail != "Not Found":
+        return JSONResponse(status_code=404, content={"error": "Not found", "message": detail})
     return JSONResponse(
         status_code=404,
         content={
             "error": "Endpoint not found",
             "message": f"The endpoint {request.url.path} does not exist",
-            "available_endpoints": [
-                "/v4/schema/analyze - Analyze database schema",
-                "/v4/deployment/rapid - Analyze a schema and write generators",
-                "/v4/generators/create - Create generators for an analyzed database",
-                "/v4/generators/generate - Generate rows for an analyzed database",
-                "/v4/validation/validate-contribution - Check a generator or scenario",
-                "/v4/templates/list - Get starting templates",
-                "/health - System health check",
-                "/docs - API documentation"
-            ],
-            "suggestion": "Check the API documentation at /docs for available endpoints"
-        }
+            "available_endpoints": sorted(
+                path for path in app.openapi()["paths"] if path.startswith("/v4/") or path == "/health"),
+            "suggestion": "See /docs for all endpoints",
+        },
     )
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request_handler(request, exc):
+    """The standard response without the submitted values, which may include a password."""
+    return JSONResponse(status_code=422, content={"detail": [
+        {"type": error["type"], "loc": list(error["loc"]), "msg": error["msg"]} for error in exc.errors()
+    ]})
+
 
 @app.exception_handler(500)
 async def internal_error_handler(request, exc):
-    """Custom 500 handler with safe error reporting."""
-    logging.error(f"Internal error on {request.url.path}: {exc}")
-    
+    logger.error("Internal error on %s: %s", request.url.path, type(exc).__name__)
     return JSONResponse(
         status_code=500,
         content={
             "error": "Internal server error",
-            "message": "An unexpected error occurred. The system has fallbacks enabled.",
-            "recovery_action": "The system will automatically attempt recovery",
-            "support": "Check the server log, and system health at /health",
-            "incident_id": f"inc_{int(time.time())}"
-        }
+            "message": "An unexpected error occurred. Details are in the server log.",
+        },
     )
 
-# Development server runner
-if __name__ == "__main__":
-    import argparse
-    
+
+def _is_local(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def main(argv=None) -> int:
+    """Development server."""
     parser = argparse.ArgumentParser(description="Run Test Data Workbench API")
-    parser.add_argument("--host", default="127.0.0.1", help="Host to bind to")
-    parser.add_argument("--port", type=int, default=8000, help="Port to bind to") 
-    parser.add_argument("--reload", action="store_true", help="Enable auto-reload for development")
+    parser.add_argument("--host", default="127.0.0.1", help="Address to listen on")
+    parser.add_argument("--port", type=int, default=8000, help="Port to listen on")
+    parser.add_argument("--reload", action="store_true", help="Restart when the code changes")
     parser.add_argument("--log-level", default="info", help="Log level")
-    
-    args = parser.parse_args()
-    
-    print("Starting Test Data Workbench API")
-    print(f"Server: http://{args.host}:{args.port}")
-    print(f"Docs: http://{args.host}:{args.port}/docs")
-    
+    parser.add_argument("--allow-remote", action="store_true",
+                        help="Permit an address that other machines can reach. There is no authentication")
+    args = parser.parse_args(argv)
+
+    if not _is_local(args.host) and not args.allow_remote:
+        parser.error(
+            f"{args.host} can be reached from other machines, and this API has no authentication. "
+            "Add --allow-remote if that is intended, and set TDW_ALLOWED_HOSTS to the names it may be reached by.")
+
+    print(f"Test Data Workbench API on http://{args.host}:{args.port} (documentation: /docs)")
     uvicorn.run(
         "test_data_workbench.api.main:app",
         host=args.host,
         port=args.port,
         reload=args.reload,
-        log_level=args.log_level
+        log_level=args.log_level,
     )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

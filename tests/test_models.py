@@ -22,7 +22,6 @@ class TestColumn:
         assert col.default is None
         assert col.max_length is None
         assert col.constraints == []
-        assert col.sample_values == []
 
     def test_is_primary_key(self):
         col = Column("id", "integer", constraints=[ConstraintType.PRIMARY_KEY])
@@ -46,15 +45,6 @@ class TestColumn:
         col_required = Column("required", "text", nullable=False)
         assert col_nullable.nullable is True
         assert col_required.nullable is False
-
-    def test_sample_values_stored(self):
-        col = Column("status", "varchar(20)", sample_values=["active", "inactive"])
-        assert col.sample_values == ["active", "inactive"]
-
-
-# ---------------------------------------------------------------------------
-# Table
-# ---------------------------------------------------------------------------
 
 class TestTable:
 

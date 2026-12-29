@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import sys
 from typing import Optional
 
 from rich.console import Console
@@ -18,9 +19,15 @@ from test_data_workbench.adaptation.schema_analyzer import (
     SchemaDiscoveryError,
     discovery_problem,
 )
+from test_data_workbench.core.identifiers import printable
 from test_data_workbench.core.models import SchemaInfo
 
 console = Console()
+
+
+def shown(name: str) -> str:
+    """A database name, safe to print: no control characters and no Rich markup."""
+    return escape(printable(name))
 
 
 def add_subparser(subparsers: "argparse._SubParsersAction") -> argparse.ArgumentParser:
@@ -46,27 +53,30 @@ def add_subparser(subparsers: "argparse._SubParsersAction") -> argparse.Argument
             "detection is skipped."
         ),
     )
+    parser.add_argument("--schema", help="Database schema to read, if not the default one")
     parser.set_defaults(func=_run)
     return parser
 
 
 def _run(args: argparse.Namespace) -> int:
     try:
-        asyncio.run(analyze_schema(args.connection, args.output, args.format, args.metadata_only))
+        asyncio.run(analyze_schema(args.connection, args.output, args.format, args.metadata_only, args.schema))
     except SchemaDiscoveryError as e:
-        console.print(f"[bold red]Analysis failed:[/bold red] {escape(str(e))}")
+        console.print(f"[bold red]Analysis failed:[/bold red] {shown(str(e))}")
         return 1
     return 0
 
 
 async def analyze_schema(connection_string: str, output_file: Optional[str] = None,
-                          format: str = "table", metadata_only: bool = False) -> SchemaInfo:
+                          format: str = "table", metadata_only: bool = False,
+                          schema: Optional[str] = None) -> SchemaInfo:
     """Analyze a database schema and display the results."""
 
     with Progress(
         SpinnerColumn(),
         TextColumn("[progress.description]{task.description}"),
-        console=console,
+        # Not stdout, which may be going to a program that reads JSON.
+        console=console if format != "json" else Console(stderr=True),
     ) as progress:
         task = progress.add_task("Connecting to database...", total=None)
 
@@ -78,7 +88,7 @@ async def analyze_schema(connection_string: str, output_file: Optional[str] = No
             )
             progress.update(task, description=description)
             schema_info = await analyzer.analyze_production_schema(
-                connection_string, metadata_only=metadata_only
+                connection_string, metadata_only=metadata_only, schema=schema
             )
             progress.remove_task(task)
         except Exception:
@@ -96,7 +106,7 @@ async def analyze_schema(connection_string: str, output_file: Optional[str] = No
     elif format == "summary":
         display_summary_format(schema_info)
 
-    if output_file and format == "table":
+    if output_file and format != "json":
         save_analysis_results(schema_info, output_file)
 
     # JSON output carries the same list, and must stay parseable.
@@ -110,7 +120,7 @@ def print_skipped_tables(schema_info: SchemaInfo, target: Console) -> None:
     """Warn about tables that were left out because they could not be read."""
     skipped = schema_info.analysis_metadata.get("skipped_tables")
     if skipped:
-        target.print(f"[bold yellow]Left out, because they could not be read:[/bold yellow] {escape(', '.join(skipped))}")
+        target.print(f"[bold yellow]Left out, because they could not be read:[/bold yellow] {shown(', '.join(skipped))}")
 
 
 def display_table_format(schema_info: SchemaInfo) -> None:
@@ -121,7 +131,7 @@ def display_table_format(schema_info: SchemaInfo) -> None:
 
     console.print(Panel(
         f"[bold green]Analysis complete[/bold green]\n"
-        f"Database: {schema_info.database_name}\n"
+        f"Database: {shown(schema_info.database_name)}\n"
         f"Tables: {len(schema_info.tables)}\n"
         f"Relationships: {len(schema_info.relationships)}"
         f"{mode_line}",
@@ -137,10 +147,10 @@ def display_table_format(schema_info: SchemaInfo) -> None:
     for table_info in schema_info.tables:
         row_count = table_info.row_count
         table.add_row(
-            table_info.name,
+            shown(table_info.name),
             table_info.entity_type.value,
             str(len(table_info.columns)),
-            str(row_count) if row_count is not None and row_count > 0 else "Unknown",
+            str(row_count) if row_count is not None else "Unknown",
         )
 
     console.print(table)
@@ -152,7 +162,7 @@ def display_table_format(schema_info: SchemaInfo) -> None:
         pii_table.add_column("Category", style="yellow")
 
         for pii in schema_info.pii_columns:
-            pii_table.add_row(pii.table, pii.column, pii.category)
+            pii_table.add_row(shown(pii.table), shown(pii.column), pii.category)
 
         console.print(pii_table)
 
@@ -165,8 +175,8 @@ def display_table_format(schema_info: SchemaInfo) -> None:
 
         for rel in schema_info.relationships:
             rel_table.add_row(
-                rel.from_table,
-                rel.to_table,
+                shown(rel.from_table),
+                shown(rel.to_table),
                 rel.relationship_type,
                 f"{rel.strength:.1%}",
             )
@@ -176,7 +186,7 @@ def display_table_format(schema_info: SchemaInfo) -> None:
     if schema_info.business_rules:
         console.print("\n[bold yellow]Business rules detected:[/bold yellow]")
         for rule in schema_info.business_rules:
-            console.print(f"  - {rule.description} (confidence: {rule.confidence:.1%})")
+            console.print(f"  - {shown(rule.description)} (confidence: {rule.confidence:.1%})")
 
     console.print(Panel(
         "[bold green]Next steps:[/bold green]\n"
@@ -243,11 +253,12 @@ def display_json_format(schema_info: SchemaInfo, output_file: Optional[str]) -> 
     }
 
     if output_file:
-        with open(output_file, "w") as f:
+        with open(output_file, "w", encoding="utf-8") as f:
             json.dump(result, f, indent=2)
-        console.print(f"[green]Results saved to {output_file}[/green]")
+        console.print(f"[green]Results saved to {escape(output_file)}[/green]")
     else:
-        console.print(json.dumps(result, indent=2))
+        # Not through Rich, which would wrap long lines and interpret brackets.
+        sys.stdout.write(json.dumps(result, indent=2) + "\n")
 
 
 def display_summary_format(schema_info: SchemaInfo) -> None:
@@ -258,7 +269,7 @@ def display_summary_format(schema_info: SchemaInfo) -> None:
         entity_type = table.entity_type.value
         entity_counts[entity_type] = entity_counts.get(entity_type, 0) + 1
 
-    console.print(f"[bold]{schema_info.database_name} analysis summary[/bold]")
+    console.print(f"[bold]{shown(schema_info.database_name)} analysis summary[/bold]")
     console.print(f"Tables: {len(schema_info.tables)}")
     console.print(f"Relationships: {len(schema_info.relationships)}")
     console.print(f"Business rules: {len(schema_info.business_rules)}")
@@ -275,7 +286,6 @@ def save_analysis_results(schema_info: SchemaInfo, output_file: str) -> None:
     result = {
         "analysis_results": {
             "database_name": schema_info.database_name,
-            "timestamp": schema_info.analysis_metadata.get("timestamp", ""),
             "tables_analyzed": len(schema_info.tables),
             "relationships_found": len(schema_info.relationships),
         },
@@ -289,7 +299,7 @@ def save_analysis_results(schema_info: SchemaInfo, output_file: str) -> None:
         )),
     }
 
-    with open(output_file, "w") as f:
-        yaml.dump(result, f, default_flow_style=False)
+    with open(output_file, "w", encoding="utf-8") as f:
+        yaml.safe_dump(result, f, default_flow_style=False, allow_unicode=True)
 
-    console.print(f"[green]Analysis saved to {output_file}[/green]")
+    console.print(f"[green]Analysis saved to {escape(output_file)}[/green]")

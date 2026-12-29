@@ -3,15 +3,20 @@
 The store belongs to one server process and is empty after a restart.
 """
 
+import uuid
 from collections import OrderedDict
 from dataclasses import dataclass
 from threading import Lock
-from typing import List, Optional
+from typing import Hashable, List, Optional
 
 from test_data_workbench.api.models import SchemaAnalysisResponse
 from test_data_workbench.core.models import SchemaInfo
 
 MAX_ANALYSES = 50
+
+
+class AmbiguousName(LookupError):
+    """Several analyzed databases share the requested name."""
 
 
 @dataclass
@@ -22,37 +27,41 @@ class StoredAnalysis:
 
 
 class AnalysisStore:
-    """The most recently used analyses, keyed by connection string."""
+    """The most recent analysis of each database, up to a limit."""
 
     def __init__(self, limit: int = MAX_ANALYSES):
-        self._items: "OrderedDict[str, StoredAnalysis]" = OrderedDict()
+        self._items: "OrderedDict[Hashable, StoredAnalysis]" = OrderedDict()
         self._limit = limit
         self._lock = Lock()
+
+    @staticmethod
+    def new_id() -> str:
+        return uuid.uuid4().hex
 
     def __len__(self) -> int:
         return len(self._items)
 
-    def add(self, connection_string: str, analysis: StoredAnalysis) -> None:
+    def add(self, key: Hashable, analysis: StoredAnalysis) -> None:
         with self._lock:
-            self._items[connection_string] = analysis
-            self._items.move_to_end(connection_string)
+            self._items[key] = analysis
+            self._items.move_to_end(key)
             while len(self._items) > self._limit:
                 self._items.popitem(last=False)
 
-    def get(self, connection_string: str) -> Optional[StoredAnalysis]:
+    def find(self, name_or_id: Optional[str] = None) -> Optional[StoredAnalysis]:
+        """An analysis by id or database name, or the latest one if neither is given."""
         with self._lock:
-            analysis = self._items.get(connection_string)
-            if analysis:
-                self._items.move_to_end(connection_string)
-            return analysis
-
-    def find(self, database_name: Optional[str] = None) -> Optional[StoredAnalysis]:
-        """The latest analysis, or the latest one for the named database."""
-        with self._lock:
-            for analysis in reversed(self._items.values()):
-                if database_name is None or analysis.schema.database_name == database_name:
-                    return analysis
-        return None
+            items = list(self._items.values())
+        if name_or_id is None:
+            return items[-1] if items else None
+        for item in items:
+            if item.response.analysis_id == name_or_id:
+                return item
+        named = [item for item in items if item.schema.database_name == name_or_id]
+        if len(named) > 1:
+            raise AmbiguousName(
+                f"{len(named)} analyzed databases are named '{name_or_id}'. Use analysis_id instead.")
+        return named[0] if named else None
 
     def names(self) -> List[str]:
         with self._lock:

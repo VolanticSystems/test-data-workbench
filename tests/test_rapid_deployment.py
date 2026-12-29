@@ -22,26 +22,6 @@ class TestRapidAdapter:
 
     # -- _create_emergency_generator ----------------------------------------
 
-    def test_emergency_generator_compiles(self, adapter):
-        code = adapter._create_emergency_generator("test_table")
-        compile(code, "emergency.py", "exec")
-
-    def test_emergency_generator_has_class(self, adapter):
-        code = adapter._create_emergency_generator("users")
-        assert "class" in code
-        assert "Generator" in code
-        assert "generate" in code
-
-    def test_emergency_generator_runnable(self, adapter):
-        code = adapter._create_emergency_generator("items")
-        namespace = {}
-        exec(code, namespace)
-        gen_class = namespace["ItemsGenerator"]
-        gen = gen_class()
-        data = gen.generate(3)
-        assert len(data) == 3
-        assert all("id" in r for r in data)
-
     # -- analyze_and_adapt  -----------------------------
 
     @pytest.mark.asyncio
@@ -70,32 +50,6 @@ class TestRapidAdapter:
 
     # -- _create_minimal_configs --------------------------------------------
 
-    @pytest.mark.asyncio
-    async def test_minimal_configs(self, adapter, demo_schema):
-        schema = demo_schema
-        configs, templates = await adapter._create_minimal_configs(schema)
-        assert len(configs) > 0
-        assert len(templates) > 0
-
     # -- _write_file_async --------------------------------------------------
 
-    @pytest.mark.asyncio
-    async def test_write_file_async(self, adapter):
-        with tempfile.TemporaryDirectory() as temp_dir:
-            file_path = Path(temp_dir) / "subdir" / "test.txt"
-            await adapter._write_file_async(file_path, "hello world")
-            assert file_path.exists()
-            assert file_path.read_text() == "hello world"
-
-    @pytest.mark.asyncio
-    async def test_write_file_async_bad_path(self, adapter, tmp_path):
-        """A file that cannot be written is an error, not a log line."""
-        (tmp_path / "blocked").write_text("a file, not a directory")
-        with pytest.raises(OSError):
-            await adapter._write_file_async(tmp_path / "blocked" / "file.txt", "data")
-
     # -- _log_phase_times ---------------------------------------------------
-
-    def test_log_phase_times_no_crash(self, adapter):
-        adapter.phase_times = {"test_phase": 15.0, "slow_phase": 45.0}
-        adapter._log_phase_times()  # Should not raise

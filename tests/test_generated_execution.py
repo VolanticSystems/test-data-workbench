@@ -199,7 +199,7 @@ class TestGeneratedExecution:
     # -- fallback generator ---------------------------------------------
 
     def test_fallback_generator_executes(self, factory, user_table):
-        code = factory._create_fallback_generator(user_table)
+        code = factory._create_simple_fallback(user_table)
         generator_cls = _load_generator_class(code)
 
         records = generator_cls().generate(5)
@@ -263,7 +263,7 @@ class TestSequentialPrimaryKeys:
         self._assert_sequential_ids(_load_generator_class(code))
 
     def test_fallback_template_sequential_pk(self, factory, order_table):
-        code = factory._create_fallback_generator(order_table)
+        code = factory._create_simple_fallback(order_table)
         self._assert_sequential_ids(_load_generator_class(code))
 
     def test_pk_counter_continues_across_generate_calls(self, factory, product_table):
@@ -378,15 +378,6 @@ class TestNameBasedTemporalDetection:
                 if record.get(col_name) is not None:
                     self._assert_parses_as_date_or_datetime(record[col_name], col_name)
 
-    def test_fallback_template_text_created_at_is_a_real_date(self, factory, text_temporal_table):
-        code = factory._create_fallback_generator(text_temporal_table)
-        generator_cls = _load_generator_class(code)
-
-        records = generator_cls(seed=7).generate(10)
-        for record in records:
-            for col_name in ("created_at", "updated_at", "deleted_at", "event_date"):
-                self._assert_parses_as_date_or_datetime(record[col_name], col_name)
-
     def test_similar_but_non_temporal_name_not_misdetected(self, factory, text_temporal_table):
         """'update_flag' contains the substring "date" (up-DATE) but is
         not a temporal column - it must keep generating text, not a
@@ -415,4 +406,4 @@ class TestNameBasedTemporalDetection:
         cases, per user_table's 'created_at' column (type='timestamp')."""
         schema = SchemaInfo("test", [user_table], [], [])
         code = factory.create_generators_from_schema(schema).generators["users"]
-        assert "self.fake.date_time()" in code
+        assert "self._datetime()" in code

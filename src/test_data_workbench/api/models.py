@@ -1,9 +1,7 @@
 """Request and response models for the API."""
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from typing import Annotated, Any, Dict, List, Literal, Optional
-from datetime import datetime
-from test_data_workbench.core.models import EntityType
 
 
 class DatabaseConnection(BaseModel):
@@ -15,15 +13,25 @@ class DatabaseConnection(BaseModel):
         }]
     })
 
-    connection_string: str = Field(..., description="Database connection string")
-    timeout: Optional[int] = Field(30, description="Connection timeout in seconds")
+    # Secret, so that the password in it never appears in a response or a log.
+    connection_string: SecretStr = Field(..., description="Database connection string")
+    timeout: int = Field(30, ge=1, le=300, description="Seconds to wait for a PostgreSQL connection")
+
+    @field_validator("connection_string")
+    @classmethod
+    def refuse_network_files(cls, value: SecretStr) -> SecretStr:
+        """A SQLite path on another machine would make this one log in there."""
+        scheme, _, path = value.get_secret_value().partition(":///")
+        if scheme.startswith("sqlite") and path.replace("\\", "/").startswith("//"):
+            raise ValueError("SQLite files on network paths are not supported")
+        return value
 
 
 class SchemaAnalysisRequest(BaseModel):
     """Request for schema analysis."""
     connection: DatabaseConnection
-    rapid_mode: bool = Field(True, description="Use rapid analysis for speed")
-    max_tables: Optional[int] = Field(20, description="Maximum tables to analyze")
+    metadata_only: bool = Field(False, description="Read structure only, never table contents")
+    database_schema: Optional[str] = Field(None, description="A database schema other than the default one")
 
 
 class SchemaAnalysisResponse(BaseModel):
@@ -31,16 +39,18 @@ class SchemaAnalysisResponse(BaseModel):
     model_config = ConfigDict(json_schema_extra={
         "examples": [{
             "success": True,
-            "database_name": "ecommerce_prod",
+            "analysis_id": "5f0c2a7e9b1d4c3f8a6e0d2b7c4f1a9e",
+            "database_name": "shop",
             "tables_found": 15,
             "entity_types": {"user": 3, "product": 2, "order": 4},
             "relationships_detected": 12,
             "analysis_time": 25.3,
-            "analysis_metadata": {"rapid_mode": True},
+            "analysis_metadata": {"total_tables": 15, "metadata_only": False},
         }]
     })
 
     success: bool
+    analysis_id: Optional[str] = Field(..., description="Pass this to the generator endpoints")
     database_name: str
     tables_found: int
     entity_types: Dict[str, int]
@@ -60,7 +70,8 @@ class GeneratorCreationRequest(BaseModel):
         }]
     })
 
-    database_name: str = Field(..., description="Name returned by POST /v4/schema/analyze")
+    analysis_id: Optional[str] = Field(None, description="Id returned by POST /v4/schema/analyze")
+    database_name: Optional[str] = Field(None, description="Database name, instead of analysis_id")
     entity_types: List[str] = Field(
         default_factory=list, description="Entity types or table names; empty for every table")
     skill_level: Literal["beginner", "intermediate", "advanced"] = Field(
@@ -90,6 +101,7 @@ class GeneratorCreationResponse(BaseModel):
     templates_created: int
     generation_time: float
     files: Dict[str, str] = Field(..., description="Path to source code")
+    warnings: List[str] = Field(default_factory=list)
 
 
 class TeamTemplate(BaseModel):
@@ -119,7 +131,9 @@ class DataGenerationRequest(BaseModel):
         }]
     })
 
-    database_name: Optional[str] = Field(None, description="An analyzed database; the latest one if omitted")
+    analysis_id: Optional[str] = Field(None, description="Id returned by POST /v4/schema/analyze")
+    database_name: Optional[str] = Field(None, description="Database name, instead of analysis_id; the latest analysis if both are omitted")
+    seed: Optional[int] = Field(None, description="The same seed gives the same rows")
     scenario: str = Field("testing", description="Scenario that sets the counts when entities is omitted")
     entities: Optional[Dict[str, Annotated[int, Field(ge=1)]]] = Field(None, description="Table name to row count")
     format: Literal["json", "csv", "sql"] = Field("json", description="Output format")
@@ -146,8 +160,8 @@ class ContributionValidationRequest(BaseModel):
         }]
     })
 
-    file_path: str
-    content: str
+    file_path: str = Field(..., max_length=1000)
+    content: str = Field(..., max_length=200_000)
     contribution_type: Literal["generator", "scenario"]
 
 
@@ -176,24 +190,25 @@ class RapidDeploymentRequest(BaseModel):
                 "connection_string": "postgresql://user:pass@localhost:5432/db",
                 "timeout": 30,
             },
-            "output_preference": "standard",
             "target_time": 90,
         }]
     })
 
     connection: DatabaseConnection
-    output_preference: str = Field("minimal", description="Output level: minimal, standard, comprehensive")
+    metadata_only: bool = Field(False, description="Read structure only, never table contents")
+    database_schema: Optional[str] = Field(None, description="A database schema other than the default one")
     target_time: int = Field(90, description="Target completion time in seconds")
 
 
 class RapidDeploymentResponse(BaseModel):
     """Response from rapid deployment."""
     success: bool
+    deployment_id: str
     completion_time: float
     target_achieved: bool
     phase_times: Dict[str, float]
     outputs_created: Dict[str, int]
-    ready_for_team: bool
     next_steps: List[str]
     output_directory: Optional[str] = None
     errors: List[str] = Field(default_factory=list)
+    warnings: List[str] = Field(default_factory=list)

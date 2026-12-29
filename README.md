@@ -4,11 +4,11 @@
 [![Docs](https://github.com/VolanticSystems/test-data-workbench/actions/workflows/docs.yml/badge.svg)](https://volanticsystems.github.io/test-data-workbench/)
 ![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)
 ![License](https://img.shields.io/badge/license-Apache--2.0-green)
-![Tests](https://img.shields.io/badge/tests-439%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-471%20passing-brightgreen)
 
 Point it at a database. Get realistic, relationally intact test data back.
 
-Test Data Workbench reflects an unknown schema, classifies what each table represents, and emits working Python generators for it: dependency-ordered, referentially consistent, and readable. The output is not a black box; it is plain generator code you can read, edit, and commit.
+Test Data Workbench reflects an unknown schema, classifies what each table represents, and writes Python generators for it. Run them together and you get linked rows that the database accepts: types, lengths, unique keys and foreign keys are respected. The output is not a black box; it is plain generator code you can read, edit, and commit.
 
 <p align="center"><img src="https://raw.githubusercontent.com/VolanticSystems/test-data-workbench/main/docs/assets/tdw-demo.svg" alt="tdw demo: schema analysis, PII flagging, and generator deployment against a SQLite database"></p>
 
@@ -24,7 +24,11 @@ tdw demo --seed 42
 
 # Or against your own database
 tdw analyze "sqlite:///shop.db"
-tdw deploy "sqlite:///shop.db" --output ./generated --seed 42
+tdw deploy "sqlite:///shop.db" --output ./generated
+
+# Then generate linked data for every table, as JSON, CSV or SQL
+pip install faker pyyaml
+python generated/generate.py --scenario testing --format sql --seed 42
 
 # Read structure only, never touch row data
 tdw analyze "postgresql://user:pass@host/db" --metadata-only
@@ -34,10 +38,11 @@ tdw analyze "postgresql://user:pass@host/db" --metadata-only
 
 ```text
 generated/
+├── generate.py          # Runs all generators for a scenario, parents first
 ├── generators/          # One runnable Python generator per table
-├── scenarios/           # Volume presets (small_store, growing_business, enterprise, testing)
-├── config.yaml          # Regeneration config
-└── CONTRIBUTING.md      # How to extend the generated code
+├── scenarios/           # Row counts at four sizes; edit them freely
+├── config.yaml          # Summary of the analyzed structure
+└── README.md            # How to use what was generated
 ```
 
 ## Design
@@ -46,9 +51,9 @@ Three decisions shape the system:
 
 **Generated code is the product.** The Workbench can return rows, but its main output is *generator source code* from your schema. You can diff it, extend it, and check it into your repo. When the tool is wrong about a column, you fix one obvious line, not a configuration DSL.
 
-**Degrade, never fail.** Every generation path has a four-level fallback ladder (specialized → generic → simple → minimal). An unrecognized table gets a plainer generator, not a stack trace. Failures are isolated per table and reported, not cascaded. A database that cannot be read is an error: `tdw` says why, exits with a failure code and writes nothing.
+**Degrade, never fail.** A column gets a value suited to its meaning where the name gives one away, and otherwise a plain value of its declared type. A type the tool does not know is named in the deploy notes. Failures are isolated per table and reported, not cascaded. A database that cannot be read is an error: `tdw` says why, exits with a failure code and writes nothing.
 
-**Determinism on demand.** `--seed` makes any run exactly reproducible: same seed, same schema, byte-identical artifacts and identical generated records. CI fixtures stay stable across machines and runs.
+**Determinism on demand.** The same seed gives the same rows, on any day and on Windows or Linux, as long as the version of Faker stays the same.
 
 The reasoning behind each is written up in the [documentation](https://volanticsystems.github.io/test-data-workbench/).
 
@@ -67,7 +72,7 @@ graph TB
         RD[Rapid Deployment]
     end
     subgraph "Safety"
-        DM[Defensive Manager]
+        CC[Constraint Check]
         TG[Template Generator]
         V[Validators]
     end
@@ -77,25 +82,32 @@ graph TB
     SA --> GF
     GF --> CB
     RD --> SA
-    DM --> GF
-    TG --> CB
-    V --> DM
+    CC --> GF
+    RD --> CC
+    RD --> TG
+    CLI --> V
 ```
 
 - **Schema Analyzer** reflects tables, columns, keys, and foreign-key relationships via SQLAlchemy, then classifies each table's entity type with scored name heuristics.
-- **Generator Factory** turns the analysis into per-table generator classes, topologically sorted so parents generate before children (with cycle detection; a cyclic schema degrades gracefully instead of hanging).
-- **Defensive Manager** owns the fallback ladder and per-generator error isolation.
-- **Validators** gate generated and contributed code: AST-level syntax checks, import safety, required-method presence.
+- **Generator Factory** turns the analysis into per-table generator classes, and orders them so that parents come before the tables that refer to them.
+- **Constraint Check** runs every generator once and checks the rows against the schema.
+- **Validators** check the structure of a generator without running it.
 
-After generation, a constraint check verifies the output satisfies primary-key uniqueness, not-null, and foreign-key integrity, and reports the result.
+The constraint check covers primary and unique keys, required columns, foreign keys, text lengths and allowed values. Deploy prints what it finds, by table and column.
 
 ## Data access and privacy
 
-Analysis is metadata-first: structure comes from schema reflection, not your rows. By default the analyzer samples a bounded number of rows per table (`LIMIT 100`) to detect value patterns. Sampled values are not copied into the generated files.
+Analysis is metadata-first: structure comes from schema reflection, not your rows. By default the analyzer also counts rows, and reads up to 100 rows from each of the first five tables to describe patterns on screen. Nothing derived from row contents is written to the generated files.
 
 Pass `--metadata-only` and the analyzer issues **zero SQL statements that read table data**: no `SELECT`, no `COUNT`, no sampling. It works from reflected structure alone. This is verified by a test that captures every executed statement and asserts none read a user table. Use it when you may see a schema's shape but not its contents.
 
 The analyzer also flags columns likely to hold personal data (email, name, address, and similar) from their names, so a schema review surfaces them. Because it is name-based, it works in metadata-only mode too. It is a checklist aid, not an authority.
+
+## Security
+
+Generated code is built from database names, so those names are treated as untrusted: they reach the code only as escaped strings. `tdw validate` reads a file and does not run it unless you add `--run`; it finds mistakes, and is not a security review.
+
+The REST API has no authentication. It is meant for the machine it runs on, and answers only requests addressed to that machine.
 
 ## Scope, deliberately
 
@@ -107,18 +119,19 @@ Known limits, stated plainly:
 
 - Entity classification is heuristic. Unrecognized tables still generate, just more plainly (see the fallback ladder).
 - Columns whose name signals a date or timestamp are generated as dates even when loosely typed; a loosely typed column with a non-obvious name is generated as text, and generated code is deliberately easy to correct by hand.
-- Uniqueness is enforced for well-known columns (email, username) but not yet for arbitrary unique or composite constraints.
+- `CHECK` constraints are not taken into account. Deploy says which tables have them.
+- One database schema at a time (`--schema`). Tables that refer to each other in a cycle through required columns cannot be filled.
 - SQLite and PostgreSQL are the supported targets today. MySQL is roadmap.
 
 ## Quality
 
-- 439 tests, run on every push across Python 3.10, 3.11, and 3.12, on Linux and Windows, plus a PostgreSQL integration job against a real database.
-- Coverage includes execution-level tests of the generated code itself, not just compilation: every template type is generated, executed, and checked for shape, nullability, referential integrity, and seed determinism.
-- The suite encodes real found-the-hard-way regressions: cycle detection in dependency sorting, fallback-ladder observability, cross-process determinism, and Windows tempfile semantics.
+- 471 tests, run on every push across Python 3.10, 3.11, and 3.12, on Linux and Windows, plus a PostgreSQL integration job against a real database.
+- Coverage includes execution-level tests of the generated code itself, not just compilation: every template type is generated, executed, and checked. The rows are inserted into real SQLite and PostgreSQL databases with every constraint enforced.
+- The suite encodes real found-the-hard-way regressions: hostile table and column names, unreachable databases, composite and self-referencing keys, and output that differs between systems.
 
 ## Roadmap
 
-1. Constraint fidelity: arbitrary unique and composite keys, check constraints, tighter type mapping
+1. `CHECK` constraints
 2. Streaming generation for large volumes, flat memory
 3. MySQL support; Parquet output
 

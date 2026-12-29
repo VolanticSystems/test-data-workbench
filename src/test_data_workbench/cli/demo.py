@@ -6,11 +6,13 @@ import argparse
 import asyncio
 import random
 import sqlite3
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import List, Optional
 
 from faker import Faker
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 
 from ._seeding import seed_generation
@@ -43,6 +45,7 @@ def add_subparser(subparsers: "argparse._SubParsersAction") -> argparse.Argument
         "--seed", type=int, default=None,
         help="Seed Python's random and Faker for deterministic, reproducible output",
     )
+    parser.add_argument("--force", action="store_true", help="Overwrite the files of an earlier demo")
     parser.set_defaults(func=_run)
     return parser
 
@@ -51,8 +54,11 @@ def _run(args: argparse.Namespace) -> int:
     seed_generation(args.seed)
 
     output_dir = Path(args.output)
-    output_dir.mkdir(parents=True, exist_ok=True)
     db_path = output_dir / DEMO_DB_FILENAME
+    if db_path.exists() and not args.force:
+        console.print(f"[red]{escape(str(db_path))} already exists. Choose another --output, or use --force.[/red]")
+        return 1
+    output_dir.mkdir(parents=True, exist_ok=True)
 
     console.print(Panel(
         f"Building demo database at [cyan]{db_path}[/cyan]",
@@ -66,7 +72,7 @@ def _run(args: argparse.Namespace) -> int:
     asyncio.run(analyze_schema(connection_string, output_file=None, format="table"))
 
     deploy_dir = output_dir / GENERATED_SUBDIR
-    success = asyncio.run(run_deploy(connection_string, str(deploy_dir), target_time=90))
+    success = asyncio.run(run_deploy(connection_string, str(deploy_dir), target_time=90, force=args.force))
 
     console.print(Panel(
         f"Demo database: [cyan]{db_path}[/cyan]\n"
@@ -107,8 +113,8 @@ def build_demo_database(db_path: Path, seed: Optional[int] = None) -> None:
             """
             CREATE TABLE users (
                 id INTEGER PRIMARY KEY,
-                username TEXT NOT NULL,
-                email TEXT NOT NULL,
+                username TEXT NOT NULL UNIQUE,
+                email TEXT NOT NULL UNIQUE,
                 first_name TEXT,
                 last_name TEXT,
                 created_at TEXT NOT NULL
@@ -158,6 +164,11 @@ def build_demo_database(db_path: Path, seed: Optional[int] = None) -> None:
         conn.close()
 
 
+def _moment() -> str:
+    """A time in a fixed year, so that the same seed gives the same data on any day."""
+    return (datetime(2024, 1, 1) + timedelta(seconds=random.randrange(366 * 86400))).isoformat()
+
+
 def _insert_users(conn: sqlite3.Connection, fake: Faker) -> List[int]:
     user_ids = []
     for i in range(1, USER_COUNT + 1):
@@ -166,11 +177,11 @@ def _insert_users(conn: sqlite3.Connection, fake: Faker) -> List[int]:
             "VALUES (?, ?, ?, ?, ?, ?)",
             (
                 i,
-                fake.user_name(),
+                fake.unique.user_name(),
                 fake.unique.email(),
                 fake.first_name(),
                 fake.last_name(),
-                fake.date_time_this_year().isoformat(),
+                _moment(),
             ),
         )
         user_ids.append(i)
@@ -205,7 +216,7 @@ def _insert_products(conn: sqlite3.Connection, fake: Faker, category_ids: List[i
                 fake.text(max_nb_chars=200),
                 price,
                 random.choice(category_ids),
-                fake.date_time_this_year().isoformat(),
+                _moment(),
             ),
         )
         product_ids.append(i)
@@ -224,7 +235,7 @@ def _insert_orders(conn: sqlite3.Connection, fake: Faker, user_ids: List[int]) -
                 random.choice(user_ids),
                 round(random.uniform(20, 500), 2),
                 random.choice(ORDER_STATUSES),
-                fake.date_time_this_year().isoformat(),
+                _moment(),
             ),
         )
         order_ids.append(i)

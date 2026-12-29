@@ -82,7 +82,7 @@ class TestSchemaValidator:
         ]
         result = validator.validate_generated_data("users", records)
         # Warnings from business rules
-        assert any("email" in w.lower() for w in result.warnings) or result.valid
+        assert any("email" in w.lower() for w in result.warnings)
 
     def test_business_rule_negative_price(self, demo_schema):
         """Business rule warns about negative price values."""
@@ -93,7 +93,7 @@ class TestSchemaValidator:
         ]
         result = validator.validate_generated_data("products", records)
         # Should have a warning about negative values
-        assert any("negative" in w.lower() for w in result.warnings) or True  # Rule may not match
+        assert any("negative" in w.lower() for w in result.warnings)
 
     def test_check_data_type_numeric(self, validator):
         result = validator._check_data_type(99.5, "decimal(10,2)", "price", 0)

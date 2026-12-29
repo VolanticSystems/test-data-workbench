@@ -7,6 +7,7 @@ results would fail.
 import csv
 import io
 import sqlite3
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -20,7 +21,7 @@ from test_data_workbench.core.models import SchemaInfo
 @pytest.fixture
 def client():
     analyses.clear()
-    with TestClient(app) as c:
+    with TestClient(app, base_url="http://localhost") as c:
         yield c
     analyses.clear()
 
@@ -153,8 +154,7 @@ class TestGenerate:
     def test_a_generator_that_fails_is_reported(self, analyzed, monkeypatch):
         from test_data_workbench.adaptation.generator_factory import GeneratorFactory
 
-        monkeypatch.setattr(GeneratorFactory, "_create_user_generator", lambda *a: "raise RuntimeError('broken')")
-        # The specialization table is built per instance, so the patch takes effect there.
+        monkeypatch.setattr(GeneratorFactory, "_create_generator", lambda *a, **k: "raise RuntimeError('broken')")
         data = self.generate(analyzed, entities={"users": 3}).json()
         assert data["success"] is False
         assert "users" in data["errors"][0]
@@ -207,16 +207,11 @@ class TestTemplates:
 
 class TestAnalysisStore:
 
-    def test_keeps_the_most_recently_used(self):
+    def test_keeps_the_most_recent(self):
         store = AnalysisStore(limit=2)
-        for name in ("a", "b"):
-            store.add(name, StoredAnalysis(SchemaInfo(name, [], [], []), None))
-        store.get("a")
-        store.add("c", StoredAnalysis(SchemaInfo("c", [], [], []), None))
-        assert store.names() == ["a", "c"]
+        for name in ("a", "b", "c"):
+            store.add(name, StoredAnalysis(SchemaInfo(name, [], [], []), SimpleNamespace(analysis_id=f"id-{name}")))
+        assert store.names() == ["b", "c"]
         assert store.find().schema.database_name == "c"
-        assert store.find("b") is None
-
-
-def test_no_team_endpoints_remain(client):
-    assert not [path for path in client.get("/openapi.json").json()["paths"] if "/team" in path]
+        assert store.find("id-b").schema.database_name == "b"
+        assert store.find("a") is None

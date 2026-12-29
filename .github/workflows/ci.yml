@@ -70,4 +70,4 @@ jobs:
       - name: Postgres integration test
         env:
           TDW_TEST_POSTGRES_URL: postgresql+psycopg2://test:test@localhost:5432/test_workbench
-        run: python -m pytest tests/test_postgres_integration.py -v
+        run: python -m pytest tests/test_postgres_integration.py tests/test_insertable.py -v

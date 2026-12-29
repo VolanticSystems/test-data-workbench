@@ -19,7 +19,7 @@ from test_data_workbench.core.validators import TeamContributionValidator
 
 class TestPipelineIntegration:
     """Test the pipeline end to end."""
-    
+
     @pytest.fixture
     def demo_schema(self):
         """Create demo schema for testing."""
@@ -35,7 +35,7 @@ class TestPipelineIntegration:
                 row_count=1000
             ),
             Table(
-                name="products", 
+                name="products",
                 columns=[
                     Column("id", "integer", False),
                     Column("name", "varchar(200)", False),
@@ -45,113 +45,69 @@ class TestPipelineIntegration:
                 row_count=500
             )
         ]
-        
+
         return SchemaInfo(
             database_name="test_ecommerce",
             tables=tables,
             relationships=[],
             business_rules=[]
         )
-    
+
     def test_schema_analyzer_integration(self):
         """Test schema analyzer with fallback."""
         analyzer = SchemaAnalyzer()
-        
+
         # Test entity type identification
         entity_types = analyzer.identify_entity_types([
-            "users", "user_profiles", "products", "product_categories", 
+            "users", "user_profiles", "products", "product_categories",
             "orders", "order_items"
         ])
-        
+
         assert entity_types["users"] == EntityType.USER
         assert entity_types["products"] == EntityType.PRODUCT
         assert entity_types["orders"] == EntityType.ORDER
-    
+
     def test_generator_factory_integration(self, demo_schema):
         """Test generator factory creates working generators."""
         factory = GeneratorFactory()
         generator_set = factory.create_generators_from_schema(demo_schema)
-        
+
         # Should create generators for all tables
         assert len(generator_set.generators) >= 2
         assert "users" in generator_set.generators
         assert "products" in generator_set.generators
-        
+
         # Should create fallbacks
         assert len(generator_set.fallback_generators) >= 2
-        
+
         # Generated code should be valid Python
         for entity_name, code in generator_set.generators.items():
             assert "class" in code
             assert "generate" in code
             # Should compile without syntax errors
             compile(code, f"{entity_name}_generator.py", "exec")
-    
+
     def test_defensive_manager_integration(self):
         """Test defensive manager with multiple fallback levels."""
         manager = DefensiveGeneratorManager()
-        
+
         # Test unknown entity fallback
         result = manager.generate_safely("unknown_entity", 5)
-        
+
         assert result.success
         assert len(result.data) == 5
         assert result.generator_used in ["unknown_fallback", "simple"]
-        
+
         # Test with dependencies
         result = manager.generate_with_dependencies("users", 3)
         assert result.success
         assert len(result.data) == 3
-    
-    def test_template_generator_integration(self, demo_schema):
-        """Test template generation for all skill levels."""
-        generator = TeamTemplateGenerator()
-        
-        # Test all skill levels
-        for skill_level in ["beginner", "intermediate", "advanced"]:
-            template = generator.create_generator_template(
-                "user", demo_schema.tables[0], skill_level
-            )
-            
-            assert template
-            assert "class" in template
-            assert "generate" in template
-            
-            # Should compile without syntax errors
-            compile(template, f"user_{skill_level}_template.py", "exec")
-        
-        # Test scenario template
-        scenario = generator.create_scenario_template("Load Testing")
-        assert "name:" in scenario
-        assert "entities:" in scenario
-    
-    def test_config_builder_integration(self, demo_schema):
-        """Test configuration builder creates valid configs."""
-        builder = ConfigurationBuilder()
-        
-        # Test scenario templates
-        scenarios = builder.create_scenario_templates(demo_schema)
-        
-        assert len(scenarios) >= 3  # Should have multiple scenarios
-        assert "testing" in scenarios
-        
-        for scenario_name, scenario in scenarios.items():
-            assert scenario.name == scenario_name
-            assert len(scenario.entities) > 0
-        
-        # Test team config file
-        config_yaml = builder.create_team_config_file(demo_schema, scenarios)
-        
-        assert "version:" in config_yaml
-        assert "project:" in config_yaml
-        assert "scenarios:" in config_yaml
-        assert "generators:" in config_yaml
-    
+
     @pytest.mark.asyncio
     async def test_rapid_deployment_integration(self, tmp_path):
         """Test rapid deployment workflow."""
         adapter = RapidAdapter()
-        
+
         database = tmp_path / "demo.db"
         build_demo_database(database)
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -159,20 +115,20 @@ class TestPipelineIntegration:
                 connection_string_for(database),
                 temp_dir
             )
-            
+
             assert result.success
             assert result.analysis_time > 0
             assert len(result.generated_code) > 0
             assert len(result.config_files) > 0
             assert len(result.templates) > 0
-            
+
             # Check that generators were created for the demo tables
             assert any(name in result.generated_code for name in ["users", "products", "orders"])
-    
+
     def test_validation_integration(self, demo_schema):
         """Test validation system integration."""
         validator = TeamContributionValidator(demo_schema)
-        
+
         # Test valid Python generator code
         valid_code = '''
 from faker import Faker
@@ -180,27 +136,27 @@ from faker import Faker
 class TestGenerator:
     def __init__(self):
         self.fake = Faker()
-    
+
     def generate(self, count=1):
         return [{"id": i, "name": self.fake.name()} for i in range(count)]
 '''
-        
+
         with tempfile.NamedTemporaryFile(mode='w', suffix='.py', delete=False) as f:
             f.write(valid_code)
             f.flush()
-            
+
             result = validator.validate_full_contribution(Path(f.name))
-            
+
             assert result.valid
             assert len(result.errors) == 0
-        
+
         # Clean up
         Path(f.name).unlink()
-    
+
     @pytest.mark.asyncio
     async def test_complete_workflow_integration(self, tmp_path):
         """Test complete end-to-end workflow."""
-        
+
         # Step 1: Schema Analysis
         database = tmp_path / "demo.db"
         build_demo_database(database)
@@ -208,16 +164,16 @@ class TestGenerator:
 
         assert schema_info.database_name == "demo.db"
         assert len(schema_info.tables) >= 3
-        
+
         # Step 2: Generator Creation
         factory = GeneratorFactory()
         generator_set = factory.create_generators_from_schema(schema_info)
-        
+
         assert len(generator_set.generators) >= 3
-        
+
         # Step 3: Defensive Generation
         manager = DefensiveGeneratorManager()
-        
+
         # Register one of the generated generators (simulated)
         for entity_name in ["users", "products", "orders"]:
             if entity_name in generator_set.generators:
@@ -225,22 +181,22 @@ class TestGenerator:
                 result = manager.generate_safely(entity_name, 10)
                 assert result.success
                 assert len(result.data) == 10
-        
+
         # Step 4: Configuration Generation
         builder = ConfigurationBuilder()
         scenarios = builder.create_scenario_templates(schema_info)
-        
+
         assert len(scenarios) >= 3
-        
+
         # Step 5: Template Generation
         template_gen = TeamTemplateGenerator()
         templates = await self._generate_team_templates_async(template_gen, schema_info)
-        
+
         assert len(templates) >= 6  # At least 3 entities × 2 skill levels
-        
+
         # Step 6: Validation
         validator = TeamContributionValidator(schema_info)
-        
+
         # Validate one of the generated templates
         for template_name, template_code in templates.items():
             if "beginner" in template_name:
@@ -254,23 +210,23 @@ class TestGenerator:
 
                 Path(temp_path).unlink()
                 break
-    
+
     async def _generate_team_templates_async(self, template_gen, schema_info):
         """Helper to generate team templates asynchronously."""
         templates = {}
-        
+
         entity_types = ["user", "product", "order"]
         skill_levels = ["beginner", "intermediate"]
-        
+
         for entity_type in entity_types:
             for skill_level in skill_levels:
                 template = template_gen.create_generator_template(
                     entity_type, skill_level=skill_level
                 )
                 templates[f"{entity_type}_{skill_level}"] = template
-        
+
         return templates
-    
+
     @pytest.mark.asyncio
     async def test_error_resilience(self):
         """Test system resilience to errors."""
@@ -292,11 +248,11 @@ class TestGenerator:
         result = manager.generate_safely("nonexistent_entity", 5)
         assert result.success
         assert len(result.data) == 5
-    
+
     def test_performance_requirements(self):
         """Test that system meets performance requirements."""
         import time
-        
+
         # Schema analysis should be fast
         start_time = time.time()
         analyzer = SchemaAnalyzer()
@@ -304,26 +260,24 @@ class TestGenerator:
             "users", "products", "orders", "reviews", "categories"
         ])
         analysis_time = time.time() - start_time
-        
+
         assert analysis_time < 1.0  # Should be sub-second
         assert len(entity_types) == 5
-        
+
         # Generator creation should be fast
         start_time = time.time()
-        adapter = RapidAdapter()
-        # Test simple generation (not full schema)
-        simple_code = adapter._create_emergency_generator("test_table")
+        simple_code = GeneratorFactory._create_simple_fallback(Table("test_table", [Column("id", "integer")]))
         creation_time = time.time() - start_time
 
         assert creation_time < 0.5  # Should be very fast
         assert "class" in simple_code
-        
+
         # Defensive generation should be fast
         start_time = time.time()
         manager = DefensiveGeneratorManager()
         result = manager.generate_safely("unknown", 100)
         generation_time = time.time() - start_time
-        
+
         assert generation_time < 2.0  # Should be reasonable for 100 records
         assert result.success
         assert len(result.data) == 100

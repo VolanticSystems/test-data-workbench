@@ -1,12 +1,50 @@
 """Quality gates and validation system for team contributions."""
 
 import ast
-import re
-import json
-from typing import List, Dict, Any, Optional, Union
+from typing import List, Dict, Any, Optional
 from pathlib import Path
 from dataclasses import dataclass
+
+import yaml
+
 from test_data_workbench.core.models import ValidationResult, SchemaInfo
+
+
+class _PlainLoader(yaml.SafeLoader):
+    """Safe loading without aliases, which let a few lines expand into gigabytes."""
+
+    def compose_node(self, parent, index):
+        if self.check_event(yaml.events.AliasEvent):
+            raise yaml.YAMLError("aliases (*name) are not supported in scenarios")
+        return super().compose_node(parent, index)
+
+
+def _load_plain_yaml(text: str) -> Any:
+    return yaml.load(text, Loader=_PlainLoader)
+
+
+def is_scenario_file(path: Path) -> bool:
+    """True for a YAML file that has an entities section, or that cannot be read as YAML."""
+    try:
+        data = _load_plain_yaml(path.read_text(encoding="utf-8"))
+    except (yaml.YAMLError, ValueError, RecursionError, OSError):
+        return True
+    return isinstance(data, dict) and "entities" in data
+
+
+def _run_problem(path: Path) -> Optional[str]:
+    """Run a generator file and say what is wrong with its output, if anything."""
+    namespace: Dict[str, Any] = {"__name__": "validated", "__file__": str(path)}
+    try:
+        exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), namespace)
+        for name, value in list(namespace.items()):
+            if isinstance(value, type) and name.endswith("Generator") and hasattr(value, "generate"):
+                rows = value().generate(1)
+                if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
+                    return f"{name}.generate(1) must return a list with one dictionary"
+    except Exception as error:
+        return f"Running it failed: {type(error).__name__}: {error}"
+    return None
 
 
 @dataclass
@@ -178,10 +216,10 @@ class GeneratorValidator:
         warnings = []
         suggestions = []
         
-        # Parse AST
+        # Parse AST. Deeply nested or malformed input raises more than SyntaxError.
         try:
             tree = ast.parse(code)
-        except SyntaxError as e:
+        except (SyntaxError, ValueError, RecursionError, MemoryError) as e:
             return ValidationResult(
                 valid=False,
                 errors=[f"Syntax error in {generator_name}: {e}"],
@@ -253,23 +291,22 @@ class GeneratorValidator:
         """Check for dangerous imports."""
         
         errors = []
-        dangerous_modules = ['subprocess', 'os', 'sys', 'eval', 'exec']
-        
-        imports = [node for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom))]
-        
-        for import_node in imports:
-            if isinstance(import_node, ast.Import):
-                for alias in import_node.names:
-                    if any(dangerous in alias.name.lower() for dangerous in dangerous_modules):
+        blocked_modules = {'subprocess', 'os', 'sys', 'shutil', 'socket', 'ctypes', 'importlib', 'builtins'}
+        blocked_calls = {'eval', 'exec', 'compile', '__import__', 'open'}
+
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name.split('.')[0] in blocked_modules:
                         errors.append(f"Dangerous import: {alias.name}")
-            
-            elif isinstance(import_node, ast.ImportFrom):
-                module = import_node.module or ""
-                if any(dangerous in module.lower() for dangerous in dangerous_modules):
-                    errors.append(f"Dangerous import from: {module}")
-        
+            elif isinstance(node, ast.ImportFrom):
+                if (node.module or "").split('.')[0] in blocked_modules:
+                    errors.append(f"Dangerous import from: {node.module}")
+            elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in blocked_calls:
+                errors.append(f"Dangerous call: {node.func.id}() on line {node.lineno}")
+
         return errors
-    
+
     def _check_docstrings(self, tree: ast.AST) -> List[str]:
         """Check for docstrings in classes and methods."""
         
@@ -328,11 +365,18 @@ class TeamContributionValidator:
         self.schema_validator = SchemaValidator(schema_info) if schema_info else None
         self.generator_validator = GeneratorValidator()
     
-    def validate_full_contribution(self, file_path: Path, test_data: Optional[List[Dict[str, Any]]] = None) -> ValidationResult:
-        """Run complete validation suite on contribution."""
+    def validate_full_contribution(self, file_path: Path, test_data: Optional[List[Dict[str, Any]]] = None,
+                                   run: bool = False) -> ValidationResult:
+        """Check a file. Generator code runs only when run is True."""
         
         if file_path.suffix.lower() == '.py':
-            return self._validate_python_contribution(file_path, test_data)
+            result = self._validate_python_contribution(file_path, test_data)
+            if run and result.valid:
+                problem = _run_problem(file_path)
+                if problem:
+                    result.valid = False
+                    result.errors.append(problem)
+            return result
         elif file_path.suffix.lower() in ['.yaml', '.yml']:
             return self._validate_yaml_contribution(file_path)
         else:
@@ -391,11 +435,9 @@ class TeamContributionValidator:
 
     def validate_scenario_text(self, text: str) -> ValidationResult:
         """Validate the YAML text of a scenario."""
-        import yaml
-
         try:
-            data = yaml.safe_load(text)
-        except yaml.YAMLError as e:
+            data = _load_plain_yaml(text)
+        except (yaml.YAMLError, ValueError, RecursionError) as e:
             return ValidationResult(
                 valid=False,
                 errors=[f"YAML parsing error: {e}"],
@@ -422,7 +464,7 @@ class TeamContributionValidator:
             else:
                 # Validate entity counts
                 for entity, count in data['entities'].items():
-                    if not isinstance(count, int):
+                    if not isinstance(count, int) or isinstance(count, bool):
                         errors.append(f"Entity '{entity}' count must be an integer")
                     elif count < 0:
                         errors.append(f"Entity '{entity}' count cannot be negative")

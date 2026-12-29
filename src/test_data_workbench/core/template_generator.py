@@ -1,744 +1,358 @@
-"""Create templates allowing team members to contribute safely."""
+"""Write starting templates, guides and the runner script that go with the generators."""
 
 from typing import Dict, List, Optional
+
 from jinja2 import Template
-from pathlib import Path
 
-from .models import EntityType, Table, Column, SchemaInfo
-from .naming import name_expression
+from .identifiers import class_name, markdown_code, module_name, module_names
+from .models import Column, ConstraintType, SchemaInfo, Table
+from .values import value_expression
 
+_STARTER = Template('''\
+"""Starting point for a generator you write yourself ({{ level }}).
 
-class TeamTemplateGenerator:
-    """Create templates allowing team members to contribute safely."""
-    
-    def __init__(self):
-        self.skill_levels = {
-            'beginner': {
-                'description': 'New to Python, comfortable with basic concepts',
-                'safe_areas': ['scenarios', 'simple_generators', 'configuration']
-            },
-            'intermediate': {
-                'description': 'Comfortable with Python, some database knowledge',
-                'safe_areas': ['custom_generators', 'validation', 'relationships']
-            },
-            'advanced': {
-                'description': 'Experienced with Python and databases',
-                'safe_areas': ['schema_analysis', 'optimization', 'core_systems']
-            }
-        }
-    
-    def create_generator_template(self, entity_type: str, 
-                                 table: Optional[Table] = None, 
-                                 skill_level: str = 'beginner') -> str:
-        """Generate copy-paste Python template for specific entity."""
-        if skill_level == 'beginner':
-            return self._create_basic_template(entity_type, table)
-        elif skill_level == 'intermediate':
-            return self._create_relationship_template(entity_type, table)
-        else:
-            return self._create_advanced_template(entity_type, table)
-    
-    def create_scenario_template(self, business_case: str, 
-                                entities: List[str] = None) -> str:
-        """Generate YAML template for business scenario configuration."""
-        template = Template('''
-# {{ business_case }} Scenario Configuration
-# Safe to edit - this file only contains data generation rules
-
-name: "{{ scenario_name }}"
-description: "{{ description }}"
-
-# Entity counts - adjust these numbers based on your needs
-entities:
-{%- for entity in entities %}
-  {{ entity }}:
-    count: {{ default_counts[entity] }}
-    # Optional: Add custom rules for this entity
-    # rules:
-    #   - name: "custom_rule_name"
-    #     description: "What this rule does"
-    #     implementation: "basic"  # or "advanced"
-{%- endfor %}
-
-# Relationships between entities (auto-detected, safe to modify)
-relationships:
-  referential_integrity: true  # Ensure foreign keys are valid
-  cascade_delete: false       # Don't delete related records
-  
-# Business rules (optional - add custom validation)
-business_rules:
-  - name: "data_quality"
-    description: "Ensure generated data meets quality standards"
-    validations:
-      - email_format_valid
-      - phone_numbers_realistic
-      - dates_in_valid_ranges
-  
-# Generation settings
-settings:
-  batch_size: 1000           # Records per batch
-  use_transactions: true     # Wrap in database transactions
-  validate_before_insert: true
-  
-# Safety settings (recommended to keep these)
-safety:
-  fallback_on_error: true    # Use simple generators if custom ones fail
-  validate_schema: true      # Check generated data matches database schema
-  dry_run_first: true        # Test generation before actual run
-''')
-        
-        entities = entities or ['users', 'products', 'orders']
-        default_counts = {
-            'users': 100,
-            'customers': 100,
-            'products': 250,
-            'orders': 300,
-            'reviews': 150,
-            'categories': 20
-        }
-        
-        scenario_name = business_case.lower().replace(' ', '_')
-        description = f"Generated data scenario for {business_case.lower()}"
-        
-        return template.render(
-            business_case=business_case,
-            scenario_name=scenario_name,
-            description=description,
-            entities=entities,
-            default_counts=default_counts
-        )
-    
-    def create_contribution_template(self, area: str, skill_level: str) -> str:
-        """Create template for specific contribution area."""
-        templates = {
-            'generator': self._create_generator_contribution_template,
-            'scenario': self._create_scenario_contribution_template,
-            'validator': self._create_validator_contribution_template,
-            'documentation': self._create_docs_contribution_template
-        }
-        
-        return templates.get(area, self._create_generic_contribution_template)(skill_level)
-    
-    def _create_basic_template(self, entity_type: str, table: Optional[Table]) -> str:
-        """Create beginner-friendly generator template."""
-        template = Template('''
+{{ purpose }}
 """
-{{ entity_type.title() }} Generator - Beginner Template
-This template is safe to modify and follows team conventions.
 
-Instructions:
-1. Fill in the generate_{{ entity_type }}() function
-2. Use the faker library for realistic data (self.fake.name(), etc.)
-3. Return a list of dictionaries
-4. Test with: python -m pytest tests/test_{{ entity_type }}.py
-"""
+{% if uses_json %}import json
+{% endif %}import random
+from datetime import date, datetime, timedelta
+from typing import Any, Dict, {% if level == "advanced" %}Iterator, {% endif %}List, Optional
 
 from faker import Faker
 
-class {{ class_name }}Generator:
-    """Generate {{ entity_type }} data - safe beginner template."""
-    
-    def __init__(self):
-        self.fake = Faker()
-        # Add any setup here
-    
-    def generate(self, count: int = 1) -> list[dict]:
-        """
-        Generate {{ entity_type }} records.
-        
-        Args:
-            count: Number of records to generate
-            
-        Returns:
-            List of {{ entity_type }} dictionaries
-        """
-        records = []
-        
-        for i in range(count):
-            # TODO: Replace this with your custom {{ entity_type }} data
-            record = {
-{%- if columns %}
-{%- for column in columns %}
-                '{{ column.name }}': self._generate_{{ column.name }}(i),
-{%- endfor %}
-{%- else %}
-                'id': i + 1,
-                'name': self.fake.name(),
-                'created_at': self.fake.date_time_this_year().isoformat()
-{%- endif %}
-            }
-            records.append(record)
-        
-        return records
-    
-{%- if columns %}
-{%- for column in columns %}
-    
-    def _generate_{{ column.name }}(self, index: int):
-        """Generate value for {{ column.name }} column."""
-        # TODO: Implement custom logic for {{ column.name }}
-        # Column type: {{ column.data_type }}
-        # Nullable: {{ column.nullable }}
-        {% if 'id' in column.name -%}
-        return index + 1
-        {%- elif 'name' in column.name -%}
-        return {{ name_expression(column.name, table_name) }}
-        {%- elif 'email' in column.name -%}
-        return self.fake.email()
-        {%- elif 'phone' in column.name -%}
-        return self.fake.phone_number()
-        {%- elif 'date' in column.name or 'time' in column.name -%}
-        return self.fake.date_time_this_year().isoformat()
-        {%- else -%}
-        return self.fake.text(max_nb_chars=50)  # Placeholder
-        {%- endif %}
-{%- endfor %}
-{%- endif %}
-
-# Example usage (safe to run):
-if __name__ == "__main__":
-    generator = {{ class_name }}Generator()
-    sample_data = generator.generate(5)
-    print(f"Generated {len(sample_data)} {{ entity_type }} records")
-    for record in sample_data:
-        print(record)
-''')
-        
-        columns = table.columns if table else []
-        class_name = entity_type.title().replace('_', '')
-        
-        return template.render(
-            entity_type=entity_type,
-            class_name=class_name,
-            columns=columns,
-            table_name=table.name if table else entity_type,
-            name_expression=name_expression
-        )
-    
-    def _create_relationship_template(self, entity_type: str, table: Optional[Table]) -> str:
-        """Create intermediate template with relationship handling."""
-        template = Template('''
-"""
-{{ entity_type.title() }} Generator - Intermediate Template with Relationships
-This template handles foreign keys and relationships safely.
-"""
-
-from faker import Faker
-from typing import Dict, List, Any, Optional
-import random
 
 class {{ class_name }}Generator:
-    """Generate {{ entity_type }} data with relationship support."""
-    
-    def __init__(self, reference_data: Optional[Dict[str, List[Any]]] = None):
+    """Generates example rows. Change the expressions in _row to suit your table."""
+
+    def __init__(self, {% if level != "beginner" %}reference_data: Optional[Dict[str, List[Any]]] = None, {% endif %}seed: Optional[int] = None):
         self.fake = Faker()
+        self.rng = random.Random(seed)
+        if seed is not None:
+            self.fake.seed_instance(seed)
+{%- if level != "beginner" %}
         self.reference_data = reference_data or {}
-        # Add relationship-specific setup here
-    
-    def generate(self, count: int = 1) -> list[dict]:
-        """Generate {{ entity_type }} records with proper relationships."""
-        records = []
-        
-        for i in range(count):
-            record = {
-{%- if columns %}
-{%- for column in columns %}
-                '{{ column.name }}': self._generate_{{ column.name }}(i),
-{%- endfor %}
-{%- else %}
-                'id': i + 1,
-                'name': self.fake.name()
 {%- endif %}
-            }
-            records.append(record)
-        
-        return records
-    
-    def _get_reference_id(self, table_name: str, default_count: int = 100) -> Any:
-        """Get a valid ID from reference data or generate fallback."""
-        if table_name in self.reference_data and self.reference_data[table_name]:
-            return random.choice(self.reference_data[table_name])
-        
-        # Fallback: generate reasonable fake ID
-        return random.randint(1, default_count)
-    
-{%- if columns %}
-{%- for column in columns %}
-    
-    def _generate_{{ column.name }}(self, index: int):
-        """Generate {{ column.name }} - handles relationships."""
-        {% if column.is_foreign_key -%}
-        # This is a foreign key - get from reference data
-        referenced_table = "{{ column.name.replace('_id', 's') }}"  # Guess table name
-        return self._get_reference_id(referenced_table)
-        {%- elif column.is_primary_key -%}
-        return index + 1
-        {%- elif 'name' in column.name -%}
-        return {{ name_expression(column.name, table_name) }}
-        {%- elif 'email' in column.name -%}
-        return self.fake.unique.email()  # Ensure uniqueness
-        {%- else -%}
-        # TODO: Implement logic for {{ column.name }}
-        return self.fake.text(max_nb_chars=50)
-        {%- endif %}
-{%- endfor %}
-{%- endif %}
+        self._count = 0
 
-# Testing and validation
-def validate_{{ entity_type }}_data(records: List[Dict]) -> bool:
-    """Validate generated {{ entity_type }} data."""
-    for record in records:
-        # Add validation rules here
-        if not record.get('id'):
-            return False
-    return True
-
-if __name__ == "__main__":
-    # Example with reference data
-    reference_data = {
-        'users': [1, 2, 3, 4, 5],
-        'categories': [1, 2, 3]
-    }
-    
-    generator = {{ class_name }}Generator(reference_data)
-    sample_data = generator.generate(10)
-    
-    if validate_{{ entity_type }}_data(sample_data):
-        print(f"Generated {len(sample_data)} valid {{ entity_type }} records")
-    else:
-        print("Validation failed")
-''')
-        
-        columns = table.columns if table else []
-        class_name = entity_type.title().replace('_', '')
-        
-        return template.render(
-            entity_type=entity_type,
-            class_name=class_name,
-            columns=columns,
-            table_name=table.name if table else entity_type,
-            name_expression=name_expression
-        )
-    
-    def _create_advanced_template(self, entity_type: str, table: Optional[Table]) -> str:
-        """Create advanced template with schema awareness."""
-        template = Template('''
-"""
-{{ entity_type.title() }} Generator - Advanced Template
-Full schema-aware generator with optimization and error handling.
-"""
-
-from faker import Faker
-from typing import Dict, List, Any, Optional, Set
-import random
-import logging
-from dataclasses import dataclass
-
-@dataclass 
-class GenerationContext:
-    """Context for advanced generation."""
-    batch_size: int
-    schema_info: Dict[str, Any]
-    validation_rules: List[str]
-    performance_mode: bool = False
-
-class {{ class_name }}Generator:
-    """Advanced {{ entity_type }} generator with full features."""
-    
-    def __init__(self, reference_data: Optional[Dict[str, List[Any]]] = None,
-                 context: Optional[GenerationContext] = None):
-        self.fake = Faker()
-        self.reference_data = reference_data or {}
-        self.context = context or GenerationContext(batch_size=1000, schema_info={}, validation_rules=[])
-        self.logger = logging.getLogger(__name__)
-        
-        # Performance optimization
-        self._id_cache: Set[Any] = set()
-        self._email_cache: Set[str] = set()
-    
     def generate(self, count: int = 1) -> List[Dict[str, Any]]:
-        """Generate optimized {{ entity_type }} records."""
-        if self.context.performance_mode and count > 10000:
-            return self._generate_bulk(count)
-        
-        records = []
-        batch_size = min(self.context.batch_size, count)
-        
-        for batch_start in range(0, count, batch_size):
-            batch_end = min(batch_start + batch_size, count)
-            batch_records = self._generate_batch(batch_start, batch_end)
-            
-            if self._validate_batch(batch_records):
-                records.extend(batch_records)
-            else:
-                self.logger.warning(f"Batch {batch_start}-{batch_end} validation failed")
-                # Generate fallback data
-                records.extend(self._generate_fallback_batch(batch_start, batch_end))
-        
-        return records[:count]  # Ensure exact count
-    
-    def _generate_batch(self, start_idx: int, end_idx: int) -> List[Dict[str, Any]]:
-        """Generate a batch of records efficiently."""
-        records = []
-        
-        for i in range(start_idx, end_idx):
-            try:
-                record = self._generate_single_record(i)
-                records.append(record)
-            except Exception as e:
-                self.logger.error(f"Failed to generate record {i}: {e}")
-                records.append(self._generate_minimal_record(i))
-        
-        return records
-    
-    def _generate_single_record(self, index: int) -> Dict[str, Any]:
-        """Generate single optimized record."""
-        return {
-{%- if columns %}
-{%- for column in columns %}
-            '{{ column.name }}': self._generate_{{ column.name }}_optimized(index),
-{%- endfor %}
+        """Return the given number of new rows."""
+{%- if level == "advanced" %}
+        return [row for batch in self.generate_batches(count) for row in batch]
+
+    def generate_batches(self, count: int, size: int = 1000) -> Iterator[List[Dict[str, Any]]]:
+        """Yield rows in batches, so that large volumes need little memory."""
+        for start in range(0, count, size):
+            yield [self._next_row() for _ in range(min(size, count - start))]
 {%- else %}
-            'id': self._generate_unique_id(index),
-            'name': self.fake.name(),
-            'created_at': self.fake.date_time_this_year().isoformat()
-{%- endif %}
-        }
-    
-    def _generate_unique_id(self, index: int) -> int:
-        """Generate guaranteed unique ID."""
-        candidate = index + 1
-        while candidate in self._id_cache:
-            candidate += 1
-        self._id_cache.add(candidate)
-        return candidate
-    
-    def _generate_bulk(self, count: int) -> List[Dict[str, Any]]:
-        """High-performance bulk generation."""
-        # TODO: Implement bulk optimization strategies
-        # - Pre-calculate reference IDs
-        # - Batch faker operations
-        # - Use vectorized operations where possible
-        return self._generate_batch(0, count)
-    
-    def _validate_batch(self, records: List[Dict[str, Any]]) -> bool:
-        """Validate batch against schema and business rules."""
-        if not records:
-            return False
-            
-        # Schema validation
-        for record in records:
-{%- if columns %}
-{%- for column in columns %}
-            if not self._validate_{{ column.name }}(record.get('{{ column.name }}')):
-                return False
-{%- endfor %}
-{%- else %}
-            pass  # No column-level validation
+        return [self._next_row() for _ in range(count)]
 {%- endif %}
 
-        return True
-    
-{%- if columns %}
-{%- for column in columns %}
-    
-    def _generate_{{ column.name }}_optimized(self, index: int):
-        """Optimized generation for {{ column.name }}."""
-        {% if column.is_primary_key -%}
-        return self._generate_unique_id(index)
-        {%- elif column.is_foreign_key -%}
-        # Foreign key with caching
-        ref_table = "{{ column.name.replace('_id', 's') }}"
-        return self._get_cached_reference_id(ref_table)
-        {%- elif 'email' in column.name -%}
-        # Unique email with caching
-        return self._generate_unique_email()
-        {%- else -%}
-        # Standard generation for {{ column.name }}
-        return self.fake.text(max_nb_chars=50)
-        {%- endif %}
-    
-    def _validate_{{ column.name }}(self, value: Any) -> bool:
-        """Validate {{ column.name }} value."""
-        {% if not column.nullable -%}
-        if value is None:
-            return False
-        {%- endif %}
-        
-        # TODO: Add specific validation for {{ column.name }}
-        return True
-{%- endfor %}
-{%- endif %}
-    
-    def _generate_unique_email(self) -> str:
-        """Generate unique email with caching."""
-        while True:
-            email = self.fake.email()
-            if email not in self._email_cache:
-                self._email_cache.add(email)
-                return email
-    
-    def _get_cached_reference_id(self, table_name: str) -> Any:
-        """Get reference ID with caching optimization."""
-        if table_name not in self.reference_data:
-            return random.randint(1, 1000)  # Fallback
-        
-        return random.choice(self.reference_data[table_name])
-    
-    def _generate_fallback_batch(self, start_idx: int, end_idx: int) -> List[Dict[str, Any]]:
-        """Generate simple fallback data when advanced generation fails."""
-        return [
-            {
-                'id': i + 1,
-                'fallback_data': f'{{ entity_type }}_{i}',
-                'generated_by': 'fallback_generator'
-            }
-            for i in range(start_idx, end_idx)
-        ]
-    
-    def _generate_minimal_record(self, index: int) -> Dict[str, Any]:
-        """Generate minimal valid record as last resort."""
-        return {
-            'id': index + 1,
-            'type': '{{ entity_type }}',
-            'status': 'generated'
-        }
+    def _next_row(self) -> Dict[str, Any]:
+        self._count += 1
+        return self._row(self._count)
 
-# Performance testing
-def benchmark_{{ entity_type }}_generation():
-    """Benchmark generation performance."""
-    import time
-    
-    generator = {{ class_name }}Generator()
-    
-    # Test different sizes
-    sizes = [100, 1000, 10000]
-    for size in sizes:
-        start = time.time()
-        records = generator.generate(size)
-        duration = time.time() - start
-        
-        print(f"Generated {size} {{ entity_type }} records in {duration:.2f}s")
-        print(f"Rate: {size/duration:.0f} records/second")
+    def _row(self, number: int) -> Dict[str, Any]:
+        return {
+{%- for column in columns %}
+            {{ column.name }}: {{ column.expression }},
+{%- endfor %}
+        }
+{%- if level != "beginner" %}
+
+    def _reference(self, table: str, column: str = "id") -> Any:
+        """A value from a referenced table, for example 'user_id': self._reference('users')."""
+        rows = self.reference_data.get(table)
+        if not rows:
+            return None
+        row = self.rng.choice(rows)
+        return row[column] if isinstance(row, dict) else row
+{%- endif %}
+
+    def _date(self, first_year: int = 2020, last_year: int = 2024) -> date:
+        start = date(first_year, 1, 1)
+        return start + timedelta(days=self.rng.randrange((date(last_year, 12, 31) - start).days))
+
+    def _datetime(self, first_year: int = 2020, last_year: int = 2024) -> datetime:
+        start = datetime(first_year, 1, 1)
+        days = (datetime(last_year, 12, 31) - start).days
+        return start + timedelta(seconds=self.rng.randrange(days * 86400))
+
 
 if __name__ == "__main__":
-    benchmark_{{ entity_type }}_generation()
+    for example in {{ class_name }}Generator(seed=42).generate(5):
+        print(example)
 ''')
-        
-        columns = table.columns if table else []
-        class_name = entity_type.title().replace('_', '')
-        
-        return template.render(
-            entity_type=entity_type,
-            class_name=class_name,
-            columns=columns
-        )
-    
-    def _create_generator_contribution_template(self, skill_level: str) -> str:
-        """Template for contributing new generators."""
-        return f"""
-# Contributing a New Generator - {skill_level.title()} Level
+
+_PURPOSES = {
+    "beginner": "One class and one row at a time.",
+    "intermediate": "Adds foreign keys, filled from rows of the tables they refer to.",
+    "advanced": "Adds foreign keys and batches, for volumes that do not fit in memory.",
+}
+
+_README = Template('''\
+# Test data generators for {{ database }}
+
+Written by [Test Data Workbench](https://github.com/VolanticSystems/test-data-workbench)
+from the structure of the database. The code is yours to edit and commit.
+
+## Generate a complete data set
+
+```bash
+pip install faker pyyaml
+python generate.py --scenario testing --format json --seed 42
+```
+
+This runs every generator, parent tables first, so that foreign keys refer to
+rows that exist, and writes one file per table to `data/`. Formats are `json`,
+`csv` and `sql`. The same seed gives the same data.
+
+## Generate one table
+
+```python
+from generators.{{ first.module }} import {{ first.class_name }}Generator
+
+for row in {{ first.class_name }}Generator(seed=42).generate(5):
+    print(row)
+```
+
+On its own, a table with foreign keys gets placeholder values in them. Pass the
+rows of the tables it refers to as `reference_data={"table": rows}` to link them.
+
+## Contents
+
+- `generate.py`: runs all generators for a scenario
+- `generators/`: one generator per table
+- `generators/templates/`: starting points for writing your own
+- `scenarios/`: row counts for different data volumes; edit them freely
+- `config.yaml`: a summary of the analyzed structure
+- `CONTRIBUTING.md`: how to change or add a generator
+
+## Tables
+
+| Table | Generator | Columns |
+|---|---|---|
+{%- for table in tables %}
+| {{ table.name }} | `generators/{{ table.module }}.py` | {{ table.columns }} |
+{%- endfor %}
+
+If the database changes, run `tdw deploy` into a new directory and compare the
+two, so that your own edits are not lost.
+''')
+
+_CONTRIBUTING = '''\
+# Contributing a New Generator
 
 ## Quick Start
 1. Copy the closest template from `generators/templates/` into `generators/`
 2. Adjust how each column is produced
-3. Check it: `tdw validate generators/your_generator.py`
+3. Check its structure: `tdw validate generators/your_generator.py`
 4. Run it: `python generators/your_generator.py`
 
-## Good Places to Start
-- How individual columns are generated
-- Custom Faker providers
-- Record counts in `scenarios/`
-
 ## What a Generator Needs
-- A class with a `generate(count)` method that returns a list of dictionaries
-- Foreign keys that refer to rows that exist
-- For repeatable output, a `seed` argument like the one in the generators that
-  `tdw deploy` wrote. The starting templates do not have one
+- A class whose name ends in `Generator`, with a `generate(count)` method that
+  returns a list of dictionaries
+- For repeatable output, a `seed` argument, as in the templates
+- For foreign keys, a `reference_data` argument, as in the intermediate template
+
+To include it in complete data sets, add its table to `ORDER` in `generate.py`,
+after the tables it refers to, and to the scenarios.
+'''
+
+_RUNNER = Template('''\
+"""Generate linked data for every table.
+
+    python generate.py --scenario testing --format json --seed 42
 """
-    
-    def _create_scenario_contribution_template(self, skill_level: str) -> str:
-        """Template for contributing scenarios."""
-        return """
-# Contributing Business Scenarios
 
-Business scenarios define how much data to generate for different use cases.
+import argparse
+import csv
+import importlib
+import json
+from datetime import date, datetime, timedelta
+from pathlib import Path
 
-## Template Structure
-```yaml
-name: "your_scenario_name"
-description: "What this scenario represents"
+import yaml
 
-entities:
-  users: 100        # Adjust counts as needed
-  products: 250
-  orders: 150
+HERE = Path(__file__).resolve().parent
 
-relationships:
-  referential_integrity: true
+# (table, module, class), parents before the tables that refer to them.
+ORDER = {{ order }}
 
-business_rules:
-  - name: "quality_check"
-    validations: ["email_valid", "phone_realistic"]
-```
+# Key columns that the database numbers itself. They are left out of the data,
+# and assumed to count from 1 when other tables refer to them.
+NUMBERED_BY_DATABASE = {{ identity }}
 
-## Common Scenarios to Implement
-- `demo_presentation`: Small dataset for demos
-- `load_testing`: Large dataset for performance testing  
-- `edge_cases`: Data with boundary conditions
-- `regression_testing`: Consistent data for tests
-"""
-    
-    def _create_validator_contribution_template(self, skill_level: str) -> str:
-        """Template for contributing validation rules."""
-        return """
-# Contributing Validation Rules
+ARRAY_AS_BRACES = {{ postgresql }}
 
-Validation rules ensure generated data meets quality standards.
 
-## Basic Validator Template
-```python
-def validate_your_entity(records: List[Dict]) -> ValidationResult:
-    errors = []
-    warnings = []
-    
-    for record in records:
-        # Add your validation logic here
-        if not record.get('required_field'):
-            errors.append(f"Missing required_field in record {record.get('id')}")
-    
-    return ValidationResult(
-        valid=len(errors) == 0,
-        errors=errors,
-        warnings=warnings
-    )
-```
+def generate(counts, seed=None):
+    """Return {table: rows} for the tables in counts."""
+    data, reference = {}, {}
+    for table, module, class_name in ORDER:
+        if table not in counts:
+            continue
+        generator = getattr(importlib.import_module(f"generators.{module}"), class_name)
+        data[table] = generator(reference_data=reference, seed=seed).generate(counts[table])
+        numbered = NUMBERED_BY_DATABASE.get(table, [])
+        reference[table] = [{**row, **{c: n for c in numbered}} for n, row in enumerate(data[table], 1)]
+    return data
 
-## Common Validation Patterns
-- Required field checks
-- Format validation (emails, phones)
-- Range validation (prices, dates)
-- Relationship consistency
-"""
-    
-    def _create_docs_contribution_template(self, skill_level: str) -> str:
-        """Template for contributing documentation."""
-        return """
-# Contributing Documentation
 
-Help improve project documentation and examples.
+def as_text(value):
+    """A value as the text a database accepts for it."""
+    if isinstance(value, bytes):
+        return ("\\\\x" if ARRAY_AS_BRACES else "") + value.hex()
+    if isinstance(value, datetime):
+        return value.isoformat(sep=" ")
+    if isinstance(value, (date, timedelta)):
+        return str(value)
+    if isinstance(value, list):
+        if not ARRAY_AS_BRACES:
+            return json.dumps(value, default=as_text)
+        quoted = ('"' + str(as_text(v)).replace("\\\\", "\\\\\\\\").replace('"', '\\\\"') + '"' for v in value)
+        return "{" + ",".join(quoted) + "}"
+    return value
 
-## Areas Needing Help
-- User guides for different skill levels
-- API documentation and examples
-- Troubleshooting guides
-- Performance optimization tips
 
-## Documentation Structure
-```
-docs/
-├── user_guides/     # How-to guides
-├── api/            # API reference
-├── examples/       # Code examples
-└── troubleshooting/ # Common issues
-```
+def sql_literal(value):
+    if value is None:
+        return "NULL"
+    if isinstance(value, bool):
+        return "TRUE" if value else "FALSE"
+    if isinstance(value, (int, float)):
+        return str(value)
+    if isinstance(value, bytes) and not ARRAY_AS_BRACES:
+        return f"X'{value.hex()}'"
+    return "'" + str(as_text(value)).replace("'", "''") + "'"
 
-## Writing Guidelines
-- Use clear, simple language
-- Include code examples
-- Test all examples before submitting
-- Consider different skill levels
-"""
-    
-    def _create_generic_contribution_template(self, skill_level: str) -> str:
-        """Generic contribution template."""
-        return f"""
-# Contributing to Test Data Workbench - {skill_level.title()} Level
 
-Thank you for contributing! This guide helps you contribute safely and effectively.
+def quote(name):
+    return '"' + name.replace('"', '""') + '"'
 
-## Getting Started
-1. Choose an area that matches your skill level
-2. Use the appropriate templates
-3. Follow the testing guidelines
-4. Submit your changes for review
 
-## Your Skill Level: {skill_level.title()}
-{self.skill_levels[skill_level]['description']}
+def write(path, table, rows, file_format):
+    with open(path.with_suffix(f".{file_format}"), "w", encoding="utf-8", newline="") as file:
+        if file_format == "json":
+            json.dump(rows, file, indent=2, default=as_text)
+        elif file_format == "csv":
+            writer = csv.DictWriter(file, fieldnames=list(rows[0]) if rows else [])
+            writer.writeheader()
+            writer.writerows({k: as_text(v) for k, v in row.items()} for row in rows)
+        else:
+            for row in rows:
+                columns = ", ".join(quote(c) for c in row)
+                values = ", ".join(sql_literal(v) for v in row.values())
+                file.write(f"INSERT INTO {quote(table)} ({columns}) VALUES ({values});\\n")
 
-Recommended areas: {', '.join(self.skill_levels[skill_level]['safe_areas'])}
 
-## Need Help?
-- Check existing examples in the codebase
-- Review template files for guidance
-- Ask questions in team channels
-- Use validation tools to check your work
-"""
-    
-    def create_readme_template(self, schema_info: SchemaInfo) -> str:
-        """Create project README template."""
-        template = Template('''
-# Test data generators for {{ database_name }}
+def main():
+    parser = argparse.ArgumentParser(description="Generate linked data for every table.")
+    parser.add_argument("--scenario", default="testing", help="name of a file in scenarios/ (default: testing)")
+    parser.add_argument("--format", choices=["json", "csv", "sql"], default="json")
+    parser.add_argument("--output", type=Path, default=HERE / "data")
+    parser.add_argument("--seed", type=int, help="the same seed gives the same data")
+    args = parser.parse_args()
 
-Written by [Test Data Workbench](https://github.com/VolanticSystems/test-data-workbench)
-from the structure of the {{ database_name }} database. The code is yours to
-edit and commit.
+    scenario = HERE / "scenarios" / f"{args.scenario}.yaml"
+    if not scenario.is_file():
+        parser.error(f"no such scenario: {scenario}")
+    counts = yaml.safe_load(scenario.read_text(encoding="utf-8"))["entities"]
 
-## Generate Data
-{% if tables %}
-Run this from the directory that contains this file:
+    data = generate(counts, args.seed)
+    args.output.mkdir(parents=True, exist_ok=True)
+    # Numbered, so that loading the files in name order loads parents first.
+    position = 0
+    for table, module, _ in ORDER:
+        if table in data:
+            position += 1
+            write(args.output / f"{position:03d}_{module}", table, data[table], args.format)
+    print(f"{sum(len(rows) for rows in data.values())} rows for {len(data)} tables in {args.output}")
 
-```python
-from generators.{{ tables[0].name }} import {{ example_class }}
 
-for row in {{ example_class }}(seed=42).generate(5):
-    print(row)
-```
-
-The same seed gives the same rows. Leave it out for new data on each run.
-{% endif %}
-Generate parent tables before the tables that refer to them.
-
-## Contents
-- `generators/`: one generator per table
-- `generators/templates/`: starting points for writing your own
-- `scenarios/`: record counts for different data volumes
-- `config.yaml`: settings and detected patterns
-- `CONTRIBUTING.md`: how to change or add a generator
-
-## Discovered Database Schema
-- **Database**: {{ database_name }}
-- **Tables**: {{ table_count }}
-- **Entity Types**: {{ entity_types }}
-- **Relationships**: {{ relationship_count }}
-
-### Available Entities
-{%- for table in tables %}
-{%- if table.row_count is none %}
-- **{{ table.name }}** ({{ table.entity_type.value }}) - row count unknown
-{%- else %}
-- **{{ table.name }}** ({{ table.entity_type.value }}) - {{ table.row_count }} existing records
-{%- endif %}
-{%- endfor %}
-
-## After Editing
-
-```bash
-tdw validate generators/your_generator.py
-```
-
-If the database changes, run `tdw deploy` again into a new directory and
-compare the two, so that your own edits are not overwritten.
+if __name__ == "__main__":
+    main()
 ''')
-        
-        return template.render(
-            database_name=schema_info.database_name,
-            example_class=(
-                "".join(word.capitalize() for word in schema_info.tables[0].name.split("_")) + "Generator"
-                if schema_info.tables else ""
-            ),
-            table_count=len(schema_info.tables),
-            entity_types=', '.join(sorted(set(t.entity_type.value for t in schema_info.tables))),
-            relationship_count=len(schema_info.relationships),
-            tables=schema_info.tables
-        )
+
+
+class TeamTemplateGenerator:
+    """Create the text files that accompany generated code."""
+
+    def __init__(self):
+        self.skill_levels = {
+            "beginner": {
+                "description": "The simplest working generator",
+                "safe_areas": ["column expressions"],
+            },
+            "intermediate": {
+                "description": "Adds foreign keys",
+                "safe_areas": ["column expressions", "references to other tables"],
+            },
+            "advanced": {
+                "description": "Adds foreign keys and batches for large volumes",
+                "safe_areas": ["column expressions", "references to other tables", "batching"],
+            },
+        }
+
+    def create_generator_template(self, entity_type: str, table: Optional[Table] = None,
+                                  skill_level: str = "beginner") -> str:
+        """A small working generator to copy and change."""
+        columns = table.columns if table else [
+            Column("id", "integer", nullable=False, constraints=[ConstraintType.PRIMARY_KEY]),
+            Column("name", "varchar(100)", nullable=False),
+            Column("created_at", "timestamp", nullable=False),
+        ]
+        integer_key = next(
+            (c.name for c in columns if c.is_primary_key and "int" in value_expression(c).lower()), None)
+        rendered = []
+        for column in columns:
+            if column.generated:
+                continue
+            if column.name == integer_key:
+                expression = "number"
+            elif column.is_foreign_key and skill_level != "beginner":
+                expression = "None"  # to be replaced with self._reference(...)
+            else:
+                expression = value_expression(column, table.name if table else entity_type)
+            rendered.append({"name": repr(column.name), "expression": expression})
+        return _STARTER.render(
+            level=skill_level,
+            purpose=_PURPOSES[skill_level],
+            class_name=class_name(module_name(entity_type)),
+            columns=rendered,
+            uses_json=any("json.dumps(" in c["expression"] for c in rendered),
+        ) + "\n"
+
+    def create_contribution_template(self, area: str = "generator", skill_level: str = "beginner") -> str:
+        """How to write or change a generator."""
+        return _CONTRIBUTING
+
+    def create_readme_template(self, schema_info: SchemaInfo) -> str:
+        """README for the output directory. Describes structure only, never data."""
+        modules = module_names(table.name for table in schema_info.tables)
+        tables: List[Dict] = [
+            {
+                # A pipe would end the table cell.
+                "name": markdown_code(table.name).replace("|", "\\|"),
+                "module": modules[table.name],
+                "class_name": class_name(modules[table.name]),
+                "columns": len(table.columns),
+            }
+            for table in schema_info.tables
+        ]
+        return _README.render(
+            database=markdown_code(schema_info.database_name),
+            tables=tables,
+            first=tables[0] if tables else {"module": "table", "class_name": "Table"},
+        ) + "\n"
+
+    def create_runner(self, schema_info: SchemaInfo, ordered: List[Table]) -> str:
+        """The generate.py script for the output directory."""
+        modules = module_names(table.name for table in schema_info.tables)
+        order = [(t.name, modules[t.name], f"{class_name(modules[t.name])}Generator") for t in ordered]
+        identity = {t.name: [c.name for c in t.primary_keys if c.generated] for t in ordered}
+        return _RUNNER.render(
+            order="[\n" + "".join(f"    {entry!r},\n" for entry in order) + "]",
+            identity=repr({name: columns for name, columns in identity.items() if columns}),
+            postgresql=repr(schema_info.analysis_metadata.get("dialect") == "postgresql"),
+        ) + "\n"

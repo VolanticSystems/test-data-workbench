@@ -58,7 +58,7 @@ class TestUnusableDatabase:
     def test_api_reports_failure(self, broken_connections, kind, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)
         body = {"connection": {"connection_string": broken_connections[kind]}}
-        with TestClient(app) as client:
+        with TestClient(app, base_url="http://localhost") as client:
             deployed = client.post("/v4/deployment/rapid", json=body).json()
             assert deployed["success"] is False
             assert deployed["target_achieved"] is False
@@ -79,7 +79,7 @@ class TestDeployment:
         work = tmp_path / "work"
         work.mkdir()
         monkeypatch.chdir(work)
-        with TestClient(app) as client:
+        with TestClient(app, base_url="http://localhost") as client:
             data = client.post("/v4/deployment/rapid", json={
                 "connection": {"connection_string": demo_conn},
             }).json()
@@ -89,7 +89,7 @@ class TestDeployment:
 
     def test_benchmark_measures_a_real_run(self, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)
-        with TestClient(app) as client:
+        with TestClient(app, base_url="http://localhost") as client:
             data = client.post("/v4/deployment/rapid/benchmark").json()
         assert data["benchmark_completed"] is True
         assert data["outputs_generated"]["generators"] == 5
@@ -111,13 +111,13 @@ class TestDeployment:
         assert main(["deploy", connection_string_for(path), "--output", str(out)]) == 0
         assert len(list((out / "generators").glob("*.py"))) == 35
         readme = (out / "README.md").read_text(encoding="utf-8")
-        assert len(re.findall(r"^- \*\*t\d+\*\*", readme, re.MULTILINE)) == 35
+        assert len(re.findall(r"^\| `t\d+` ", readme, re.MULTILINE)) == 35
 
     def test_tables_that_cannot_be_read_are_named(self, demo_conn, tmp_path, monkeypatch, capsys):
         original = SchemaAnalyzer._analyze_table
 
-        async def fail_on_orders(self, engine, inspector, table_name, metadata_only=False):
-            return None if table_name == "orders" else await original(self, engine, inspector, table_name, metadata_only)
+        async def fail_on_orders(self, engine, inspector, table_name, *rest):
+            return None if table_name == "orders" else await original(self, engine, inspector, table_name, *rest)
 
         monkeypatch.setattr(SchemaAnalyzer, "_analyze_table", fail_on_orders)
         main(["deploy", demo_conn, "--output", str(tmp_path / "out")])
