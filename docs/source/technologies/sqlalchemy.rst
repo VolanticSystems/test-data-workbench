@@ -119,7 +119,7 @@ dataclasses:
    * - Inspector call
      - What it becomes
    * - ``inspector.get_table_names()``
-     - The starting table list, capped at the first 20 entries per run.
+     - The starting table list.
    * - ``inspector.get_columns(table_name)``
      - One ``Column`` per entry: name, declared type (stringified),
        nullability, default.
@@ -292,12 +292,6 @@ with the rest of the pipeline: the Defensive Manager that runs the
 generator fallback ladder downstream tracks its errors rather than
 discarding them (see :doc:`../concepts/architecture`); the reflection layer
 does not offer the same visibility.
-
-**Reflection is silently capped at 20 tables.** ``table_names[:20]`` (the
-comment reads "Limit for rapid analysis") means a database with 30 tables
-reflects only the first 20 that ``get_table_names()`` returns, in whatever
-order the database or driver happens to return them, and nothing in the
-result flags that tables were left out.
 
 **The two topological sorts are independent copies, not one shared
 implementation.** ``_sort_by_dependencies`` and

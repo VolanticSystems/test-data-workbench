@@ -9,6 +9,7 @@ from test_data_workbench.core.models import (
     SchemaInfo, Table, Column, EntityType, BusinessRule,
     GeneratorConfig, Relationship
 )
+from test_data_workbench.core.naming import name_expression
 
 
 @dataclass
@@ -186,11 +187,11 @@ class {{ class_name }}Generator:
             elif 'email' in col.name.lower():
                 gen = f"self._unique_email()"
             elif 'name' in col.name.lower():
-                gen = f"self.fake.name()"
+                gen = name_expression(col.name, table.name)
             elif 'phone' in col.name.lower():
                 gen = f"self.fake.phone_number()"
             else:
-                gen = self._get_column_generator(col)
+                gen = self._get_column_generator(col, table.name)
 
             columns.append({'name': col.name, 'generator': gen})
 
@@ -283,7 +284,7 @@ class {{ class_name }}Generator:
             elif 'description' in col.name.lower():
                 gen = f"self.fake.text(max_nb_chars=200)"
             else:
-                gen = self._get_column_generator(col)
+                gen = self._get_column_generator(col, table.name)
 
             columns.append({'name': col.name, 'generator': gen})
 
@@ -356,7 +357,7 @@ class {{ class_name }}Generator:
             elif 'total' in col.name.lower() or 'amount' in col.name.lower():
                 gen = f"round(random.uniform(20, 500), 2)"
             else:
-                gen = self._get_column_generator(col)
+                gen = self._get_column_generator(col, table.name)
 
             columns.append({'name': col.name, 'generator': gen})
 
@@ -430,7 +431,7 @@ class {{ class_name }}Generator:
             elif 'comment' in col.name.lower() or 'review' in col.name.lower():
                 gen = f"self.fake.text(max_nb_chars=300)"
             else:
-                gen = self._get_column_generator(col)
+                gen = self._get_column_generator(col, table.name)
 
             columns.append({'name': col.name, 'generator': gen})
 
@@ -489,7 +490,7 @@ class {{ class_name }}Generator:
                 gen = f"self._get_reference_id('{ref_table}')"
                 uses_reference_helper = True
             else:
-                gen = self._get_column_generator(col)
+                gen = self._get_column_generator(col, table.name)
             columns.append({'name': col.name, 'generator': gen})
 
         template = Template('''
@@ -630,7 +631,7 @@ class {{ class_name }}Generator:
         kind = self._temporal_kind(column_name)
         return 'self.fake.date()' if kind == 'date' else 'self.fake.date_time()'
 
-    def _get_column_generator(self, column: Column) -> str:
+    def _get_column_generator(self, column: Column, table_name: str = "") -> str:
         """Map column type to appropriate Faker method."""
         col_type = column.data_type.lower()
 
@@ -642,7 +643,7 @@ class {{ class_name }}Generator:
         elif 'phone' in col_name_lower:
             return 'self.fake.phone_number()'
         elif 'name' in col_name_lower:
-            return 'self.fake.name()'
+            return name_expression(column.name, table_name)
         elif 'address' in col_name_lower:
             return 'self.fake.address()'
         elif 'city' in col_name_lower:

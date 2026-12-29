@@ -123,7 +123,7 @@ concurrently:
            full_path = output_path / relative_path
            write_tasks.append(self._write_file_async(full_path, content))
 
-       await asyncio.gather(*write_tasks, return_exceptions=True)
+       await asyncio.gather(*write_tasks)
 
 ``generated_code`` holds one entry per table (``generators/<table>.py``),
 ``config_files`` holds ``config.yaml``, ``.env.template``,
@@ -134,10 +134,7 @@ per entity type (``generators/templates/<entity>_<level>.py``, for
 ``user``, ``customer``, ``product``, ``order``, ``review``), and three
 scenario templates. For a schema with several tables, that is easily
 twenty or more files, all handed to ``asyncio.gather`` at once rather than
-written one after another. ``_create_fallback_result``, the emergency path
-taken when the main pipeline raises, calls the same
-``_write_output_files`` with a smaller, fixed set of emergency generators
-and a single ``emergency_config.yaml``.
+written one after another.
 
 The async context manager pattern
 ------------------------------------
@@ -148,22 +145,12 @@ import itself is local to the function rather than a module-level import:
 .. code-block:: python
 
    async def _write_file_async(self, file_path: Path, content: str) -> None:
-       """Asynchronously write file with directory creation."""
-       try:
-           file_path.parent.mkdir(parents=True, exist_ok=True)
+       """Write a file, creating its directory first."""
+       import aiofiles
 
-           # Use aiofiles for true async I/O if available, otherwise fallback
-           try:
-               import aiofiles
-               async with aiofiles.open(file_path, 'w', encoding='utf-8') as f:
-                   await f.write(content)
-           except ImportError:
-               # Fallback to sync I/O
-               with open(file_path, 'w', encoding='utf-8') as f:
-                   f.write(content)
-
-       except Exception as e:
-           self.logger.error(f"Failed to write {file_path}: {e}")
+       file_path.parent.mkdir(parents=True, exist_ok=True)
+       async with aiofiles.open(file_path, 'w', encoding='utf-8') as f:
+           await f.write(content)
 
 ``aiofiles.open()`` returns an async context manager whose shape mirrors
 the builtin's line for line: ``async with ... as f`` in place of
@@ -171,32 +158,9 @@ the builtin's line for line: ``async with ... as f`` in place of
 ``f.write(content)``. The directory-creation step,
 ``file_path.parent.mkdir(parents=True, exist_ok=True)``, is plain
 synchronous ``pathlib``, not wrapped in anything async; only the write
-itself goes through the thread pool. Both the success path and the whole
-outer ``try`` are defensive: an error partway through, a bad path, a
-permissions failure, is caught, logged through ``self.logger.error``, and
-swallowed rather than propagated. That behavior is exercised directly in
-``tests/test_rapid_deployment.py``: ``test_write_file_async`` writes into a
-freshly created subdirectory and asserts the content round-trips, and
-``test_write_file_async_bad_path`` writes to an unwritable path and
-asserts only that no exception escapes. Because ``_write_output_files``
-gathers with ``return_exceptions=True`` on top of that, one failed file in
-a batch of twenty does not stop the other nineteen from being written.
-
-A synchronous fallback that pyproject.toml makes unreachable
-----------------------------------------------------------------
-
-The ``except ImportError`` branch above exists to fall back to the
-builtin ``open()`` if ``aiofiles`` is not installed. In this project, that
-branch cannot run in practice: ``aiofiles>=23.2.1`` is a hard entry in
-``pyproject.toml``'s top-level ``dependencies`` list, the same list that
-holds ``fastapi``, ``sqlalchemy``, and ``pydantic``. Anywhere
-``test-data-workbench`` installs successfully at all, via
-``pip install test-data-workbench`` or from this repository with its
-dependency closure resolved, ``aiofiles`` is already present, and
-``import aiofiles`` cannot raise ``ImportError``. The ``try``/``except``
-here reads as defensive code written for a context, ``aiofiles`` as an
-optional accelerator, that this project's own packaging does not actually
-create.
+itself goes through the thread pool. An error, such as a bad path or a missing
+permission, is not caught here: it fails the whole deployment, because a
+deployment with files missing is not a success.
 
 Sharp edges and limits
 -----------------------

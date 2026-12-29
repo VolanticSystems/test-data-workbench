@@ -8,6 +8,7 @@ import time
 
 from rich.console import Console
 from rich.live import Live
+from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 
@@ -15,6 +16,7 @@ from test_data_workbench.adaptation.rapid_deployment import RapidAdapter
 from test_data_workbench.core.models import AdaptationResult
 
 from ._seeding import seed_generation
+from .analyze import print_skipped_tables
 
 console = Console()
 
@@ -83,7 +85,7 @@ async def deploy(connection_string: str, output_dir: str, target_time: int = 90,
         table.add_column("Status", justify="center")
         table.add_column("Time", justify="right", style="green")
 
-        status_color = {"done": "green", "running": "yellow", "over": "red", "pending": "white"}
+        status_color = {"done": "green", "running": "yellow", "over": "red", "failed": "red", "pending": "white"}
         for phase_name, info in phases.items():
             color = status_color.get(info["status"], "white")
             table.add_row(
@@ -117,12 +119,17 @@ async def deploy(connection_string: str, output_dir: str, target_time: int = 90,
                         "done" if phase_times[phase_key] <= phases[phase_name]["target"] else "over"
                     )
 
+            if not result.success:
+                unfinished = next((p for p in phases.values() if p["status"] in ("running", "pending")), None)
+                if unfinished:
+                    unfinished["status"] = "failed"
+
             total_time = time.time() - start_time
             live.update(render_phase_table(total_time))
 
         except Exception as e:
             console.print(Panel(
-                f"[bold red]{e}[/bold red]\nCheck the connection string and try again.",
+                f"[bold red]{escape(str(e))}[/bold red]\nCheck the connection string and try again.",
                 title="Deployment failed",
                 border_style="red",
             ))
@@ -142,6 +149,7 @@ async def deploy(connection_string: str, output_dir: str, target_time: int = 90,
 
         if result.constraint_check_summary:
             console.print(result.constraint_check_summary)
+        print_skipped_tables(result.schema_info, console)
 
         console.print("\n[bold green]Next steps:[/bold green]")
         console.print(f"1. Review generated files: [cyan]ls {output_dir}/[/cyan]")
@@ -159,6 +167,6 @@ async def deploy(connection_string: str, output_dir: str, target_time: int = 90,
     if result.errors:
         console.print("\n[bold red]Errors:[/bold red]")
         for error in result.errors:
-            console.print(f"  - {error}")
+            console.print(f"  - {escape(error)}")
 
     return False

@@ -11,6 +11,7 @@ from test_data_workbench.adaptation.schema_analyzer import SchemaAnalyzer
 from test_data_workbench.adaptation.generator_factory import GeneratorFactory
 from test_data_workbench.adaptation.config_builder import ConfigurationBuilder
 from test_data_workbench.adaptation.rapid_deployment import RapidAdapter
+from test_data_workbench.cli.demo import build_demo_database, connection_string_for
 from test_data_workbench.core.defensive_manager import DefensiveGeneratorManager
 from test_data_workbench.core.template_generator import TeamTemplateGenerator
 from test_data_workbench.core.validators import TeamContributionValidator
@@ -147,18 +148,18 @@ class TestPipelineIntegration:
         assert "generators:" in config_yaml
     
     @pytest.mark.asyncio
-    async def test_rapid_deployment_integration(self):
+    async def test_rapid_deployment_integration(self, tmp_path):
         """Test rapid deployment workflow."""
         adapter = RapidAdapter()
         
-        # Use demo connection (will use fallback schema)
+        database = tmp_path / "demo.db"
+        build_demo_database(database)
         with tempfile.TemporaryDirectory() as temp_dir:
             result = await adapter.analyze_and_adapt(
-                "demo://test_connection",
+                connection_string_for(database),
                 temp_dir
             )
             
-            # Should complete successfully (with fallback)
             assert result.success
             assert result.analysis_time > 0
             assert len(result.generated_code) > 0
@@ -197,14 +198,15 @@ class TestGenerator:
         Path(f.name).unlink()
     
     @pytest.mark.asyncio
-    async def test_complete_workflow_integration(self):
+    async def test_complete_workflow_integration(self, tmp_path):
         """Test complete end-to-end workflow."""
         
-        # Step 1: Schema Analysis (with fallback)
-        adapter = RapidAdapter()
-        schema_info = adapter._create_demo_schema()  # Use demo schema
-        
-        assert schema_info.database_name == "demo_ecommerce"
+        # Step 1: Schema Analysis
+        database = tmp_path / "demo.db"
+        build_demo_database(database)
+        schema_info = await SchemaAnalyzer().analyze_production_schema(connection_string_for(database))
+
+        assert schema_info.database_name == "demo.db"
         assert len(schema_info.tables) >= 3
         
         # Step 2: Generator Creation

@@ -5,6 +5,7 @@ from jinja2 import Template
 from pathlib import Path
 
 from .models import EntityType, Table, Column, SchemaInfo
+from .naming import name_expression
 
 
 class TeamTemplateGenerator:
@@ -181,7 +182,7 @@ class {{ class_name }}Generator:
         {% if 'id' in column.name -%}
         return index + 1
         {%- elif 'name' in column.name -%}
-        return self.fake.name()
+        return {{ name_expression(column.name, table_name) }}
         {%- elif 'email' in column.name -%}
         return self.fake.email()
         {%- elif 'phone' in column.name -%}
@@ -209,7 +210,9 @@ if __name__ == "__main__":
         return template.render(
             entity_type=entity_type,
             class_name=class_name,
-            columns=columns
+            columns=columns,
+            table_name=table.name if table else entity_type,
+            name_expression=name_expression
         )
     
     def _create_relationship_template(self, entity_type: str, table: Optional[Table]) -> str:
@@ -271,7 +274,7 @@ class {{ class_name }}Generator:
         {%- elif column.is_primary_key -%}
         return index + 1
         {%- elif 'name' in column.name -%}
-        return self.fake.name()
+        return {{ name_expression(column.name, table_name) }}
         {%- elif 'email' in column.name -%}
         return self.fake.unique.email()  # Ensure uniqueness
         {%- else -%}
@@ -312,7 +315,9 @@ if __name__ == "__main__":
         return template.render(
             entity_type=entity_type,
             class_name=class_name,
-            columns=columns
+            columns=columns,
+            table_name=table.name if table else entity_type,
+            name_expression=name_expression
         )
     
     def _create_advanced_template(self, entity_type: str, table: Optional[Table]) -> str:
@@ -735,5 +740,5 @@ compare the two, so that your own edits are not overwritten.
             table_count=len(schema_info.tables),
             entity_types=', '.join(sorted(set(t.entity_type.value for t in schema_info.tables))),
             relationship_count=len(schema_info.relationships),
-            tables=schema_info.tables[:10]  # Show first 10 tables
+            tables=schema_info.tables
         )

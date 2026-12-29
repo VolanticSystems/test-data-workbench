@@ -175,7 +175,7 @@ first**, regardless of the column's declared SQL type:
    elif 'phone' in col_name_lower:
        return 'self.fake.phone_number()'
    elif 'name' in col_name_lower:
-       return 'self.fake.name()'
+       return name_expression(column.name, table_name)
    elif 'address' in col_name_lower:
        return 'self.fake.address()'
    elif 'city' in col_name_lower:
@@ -184,6 +184,10 @@ first**, regardless of the column's declared SQL type:
        return 'self.fake.country()'
    elif 'url' in col_name_lower:
        return 'self.fake.url()'
+
+``name_expression`` in ``core/naming.py`` tells the kinds of name apart: first
+and last names, usernames, companies, files, people, and things such as
+categories.
 
 **The declared type is the fallback**, via a fixed dictionary:
 
@@ -435,16 +439,6 @@ columns whose *name* contains ``email`` get any deduplication in generated
 code. A genuinely unique-constrained column with a different name gets none,
 and Faker does not enforce uniqueness on its own; collisions in a large enough
 batch are a real, currently unguarded possibility.
-
-**The username trap.** A column literally named ``username`` does not get a
-username. The name-pattern check in ``_get_column_generator`` and in the
-inline checks in ``_create_user_generator`` is a plain substring test:
-``'name' in col_name_lower``. The word "username" contains "name" as a
-substring, and the ``email``/``phone`` checks are evaluated first but do not
-match it, so a column named ``username`` is routed to ``self.fake.name()``, a
-full display name such as "Jordan Alvarez," rather than anything shaped like
-a login handle. This is present in the current code, not a historical bug; a
-schema with a real ``username`` column will get full names in that column.
 
 **Locale coverage is unexercised, not unsupported.** Faker itself supports a
 large number of locales, but as covered above, this project always uses the

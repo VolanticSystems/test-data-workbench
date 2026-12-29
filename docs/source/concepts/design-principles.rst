@@ -68,6 +68,10 @@ above it. An unfamiliar table does not break the run; it lands a rung lower on
 the ladder and still produces usable data. Failures are isolated per generator,
 so one problematic table cannot cascade into the rest of the output.
 
+The ladder is for schemas the tool can read but does not fully understand. A
+database it cannot read at all, or one with no tables, is an error: ``tdw``
+says why, exits with a failure code and writes nothing.
+
 The principle behind the principle: **for test data, partial and plausible beats
 perfect and fragile.** A dataset that is 90% ideal and 100% present is more
 useful than one that is flawless for the tables the tool understood and absent

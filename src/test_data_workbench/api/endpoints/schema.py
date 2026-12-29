@@ -6,7 +6,7 @@ from fastapi import APIRouter, HTTPException
 
 from ..analyses import StoredAnalysis, analyses
 from ..models import SchemaAnalysisRequest, SchemaAnalysisResponse
-from test_data_workbench.adaptation.schema_analyzer import SchemaAnalyzer
+from test_data_workbench.adaptation.schema_analyzer import SchemaAnalyzer, SchemaDiscoveryError, discovery_problem
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -37,8 +37,9 @@ async def analyze_production_schema(request: SchemaAnalysisRequest):
         )
         
         # The analyzer reports a failed connection as an empty schema with an error.
-        if "error" in schema_info.analysis_metadata:
-            raise RuntimeError(schema_info.analysis_metadata["error"])
+        problem = discovery_problem(schema_info)
+        if problem:
+            raise SchemaDiscoveryError(problem)
 
         # Count entity types
         entity_type_counts = {}

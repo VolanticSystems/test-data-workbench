@@ -168,7 +168,7 @@ chain fires:
            {% if 'id' in column.name -%}
            return index + 1
            {%- elif 'name' in column.name -%}
-           return self.fake.name()
+           return {{ name_expression(column.name, table_name) }}
            {%- elif 'email' in column.name -%}
            return self.fake.email()
            {%- else -%}

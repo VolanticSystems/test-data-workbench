@@ -125,20 +125,6 @@ class TestSchemaEndpoints:
 
 class TestDeploymentEndpoints:
 
-    def test_rapid_deployment(self, client):
-        response = client.post("/v4/deployment/rapid", json={
-            "connection": {
-                "connection_string": "demo://test",
-                "timeout": 30,
-            },
-            "output_preference": "minimal",
-            "target_time": 90,
-        })
-        assert response.status_code == 200
-        data = response.json()
-        assert "success" in data
-        assert "completion_time" in data
-
     def test_deployment_status(self, client):
         response = client.get("/v4/deployment/rapid/status")
         assert response.status_code == 200
@@ -148,12 +134,6 @@ class TestDeploymentEndpoints:
     def test_deployment_not_found(self, client):
         response = client.get("/v4/deployment/rapid/nonexistent_id")
         assert response.status_code == 404
-
-    def test_benchmark(self, client):
-        response = client.post("/v4/deployment/rapid/benchmark")
-        assert response.status_code == 200
-        data = response.json()
-        assert "benchmark_completed" in data
 
 
 class TestErrorHandling:

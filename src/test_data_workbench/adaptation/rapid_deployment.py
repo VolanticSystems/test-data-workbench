@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 import logging
 
-from .schema_analyzer import SchemaAnalyzer
+from .schema_analyzer import SchemaAnalyzer, SchemaDiscoveryError, discovery_problem
 from .generator_factory import GeneratorFactory
 from .config_builder import ConfigurationBuilder
 from .constraint_check import check_constraints, generate_sample_dataset
@@ -39,11 +39,11 @@ class RapidAdapter:
         """
         self.start_time = time.time()
         output_path = Path(output_dir)
-        output_path.mkdir(exist_ok=True)
 
         try:
             # Phase 1: Schema Discovery (30 seconds)
             schema_info = await self._phase_1_schema_discovery(production_connection, metadata_only)
+            output_path.mkdir(parents=True, exist_ok=True)
             
             # Phase 2: Generator Creation (30 seconds)
             generated_code = await self._phase_2_generator_creation(schema_info)
@@ -76,11 +76,18 @@ class RapidAdapter:
             
         except Exception as e:
             total_time = time.time() - self.start_time
-            error_msg = f"Rapid adaptation failed after {total_time:.1f}s: {str(e)}"
-            self.logger.error(error_msg)
-            
-            # Return fallback result
-            return await self._create_fallback_result(output_path, error_msg)
+            self.logger.debug(f"Deployment failed after {total_time:.1f}s", exc_info=True)
+
+            # Report the failure. Never substitute data the user did not ask for.
+            return AdaptationResult(
+                schema_info=SchemaInfo("unknown", [], [], []),
+                generated_code={},
+                config_files={},
+                templates={},
+                analysis_time=total_time,
+                success=False,
+                errors=[str(e)]
+            )
     
     async def _phase_1_schema_discovery(self, connection_string: str,
                                          metadata_only: bool = False) -> SchemaInfo:
@@ -88,26 +95,18 @@ class RapidAdapter:
         phase_start = time.time()
         self.logger.info("Phase 1: Schema Discovery (30s target)")
 
-        try:
-            analyzer = SchemaAnalyzer()
-            schema_info = await analyzer.analyze_production_schema(connection_string, metadata_only=metadata_only)
-            
-            if not schema_info.tables:
-                # Quick fallback schema for demo purposes
-                schema_info = self._create_demo_schema()
-            
-            phase_time = time.time() - phase_start
-            self.phase_times['schema_discovery'] = phase_time
-            
-            self.logger.info(f"Schema discovery: {len(schema_info.tables)} tables, "
-                           f"{len(schema_info.relationships)} relationships ({phase_time:.1f}s)")
-            
-            return schema_info
-            
-        except Exception as e:
-            self.logger.warning(f"Schema analysis failed, using fallback: {e}")
-            return self._create_demo_schema()
-    
+        schema_info = await SchemaAnalyzer().analyze_production_schema(
+            connection_string, metadata_only=metadata_only)
+        problem = discovery_problem(schema_info)
+        if problem:
+            raise SchemaDiscoveryError(problem)
+
+        phase_time = time.time() - phase_start
+        self.phase_times['schema_discovery'] = phase_time
+        self.logger.info(f"Schema discovery: {len(schema_info.tables)} tables, "
+                         f"{len(schema_info.relationships)} relationships ({phase_time:.1f}s)")
+        return schema_info
+
     async def _phase_2_generator_creation(self, schema_info: SchemaInfo) -> Dict[str, str]:
         """Phase 2: Auto-generate Python classes - target 30 seconds."""
         phase_start = time.time()
@@ -135,7 +134,7 @@ class RapidAdapter:
             self.logger.warning(f"Generator creation failed, using emergency fallbacks: {e}")
             return {
                 table.name: self._create_emergency_generator(table.name)
-                for table in schema_info.tables[:10]  # Limit for speed
+                for table in schema_info.tables
             }
 
     def _run_constraint_check(self, schema_info: SchemaInfo,
@@ -289,73 +288,16 @@ constraints:
             full_path = output_path / relative_path
             write_tasks.append(self._write_file_async(full_path, content))
         
-        await asyncio.gather(*write_tasks, return_exceptions=True)
+        await asyncio.gather(*write_tasks)
     
     async def _write_file_async(self, file_path: Path, content: str) -> None:
-        """Asynchronously write file with directory creation."""
-        try:
-            file_path.parent.mkdir(parents=True, exist_ok=True)
-            
-            # Use aiofiles for true async I/O if available, otherwise fallback
-            try:
-                import aiofiles
-                async with aiofiles.open(file_path, 'w', encoding='utf-8') as f:
-                    await f.write(content)
-            except ImportError:
-                # Fallback to sync I/O
-                with open(file_path, 'w', encoding='utf-8') as f:
-                    f.write(content)
-                    
-        except Exception as e:
-            self.logger.error(f"Failed to write {file_path}: {e}")
-    
-    def _create_demo_schema(self) -> SchemaInfo:
-        """Create demo schema for fallback/demo purposes."""
-        from test_data_workbench.core.models import Table, Column, EntityType, ConstraintType
-        
-        # Create sample tables for e-commerce demo
-        tables = []
-        
-        # Users table
-        user_columns = [
-            Column("id", "integer", False, constraints=[ConstraintType.PRIMARY_KEY]),
-            Column("username", "varchar(50)", False),
-            Column("email", "varchar(100)", False),
-            Column("first_name", "varchar(50)", True),
-            Column("last_name", "varchar(50)", True),
-            Column("created_at", "timestamp", False)
-        ]
-        tables.append(Table("users", user_columns, 1000, EntityType.USER))
-        
-        # Products table
-        product_columns = [
-            Column("id", "integer", False, constraints=[ConstraintType.PRIMARY_KEY]),
-            Column("name", "varchar(200)", False),
-            Column("description", "text", True),
-            Column("price", "decimal(10,2)", False),
-            Column("category_id", "integer", True, constraints=[ConstraintType.FOREIGN_KEY]),
-            Column("created_at", "timestamp", False)
-        ]
-        tables.append(Table("products", product_columns, 5000, EntityType.PRODUCT))
-        
-        # Orders table
-        order_columns = [
-            Column("id", "integer", False, constraints=[ConstraintType.PRIMARY_KEY]),
-            Column("user_id", "integer", False, constraints=[ConstraintType.FOREIGN_KEY]),
-            Column("total", "decimal(10,2)", False),
-            Column("status", "varchar(20)", False),
-            Column("created_at", "timestamp", False)
-        ]
-        tables.append(Table("orders", order_columns, 15000, EntityType.ORDER))
-        
-        return SchemaInfo(
-            database_name="demo_ecommerce",
-            tables=tables,
-            relationships=[],
-            business_rules=[],
-            analysis_metadata={'fallback_mode': True, 'demo_data': True}
-        )
-    
+        """Write a file, creating its directory first."""
+        import aiofiles
+
+        file_path.parent.mkdir(parents=True, exist_ok=True)
+        async with aiofiles.open(file_path, 'w', encoding='utf-8') as f:
+            await f.write(content)
+
     def _create_emergency_generator(self, table_name: str) -> str:
         """Create emergency fallback generator."""
         return f'''
@@ -389,50 +331,6 @@ if __name__ == "__main__":
     print(gen.generate(5))
 '''
     
-    async def _create_fallback_result(self, output_path: Path, error_msg: str) -> AdaptationResult:
-        """Create minimal fallback result when everything fails."""
-        self.logger.info("Creating emergency fallback result")
-        
-        schema_info = self._create_demo_schema()
-        
-        # Create minimal working generators
-        emergency_generators = {
-            'users': self._create_emergency_generator('users'),
-            'products': self._create_emergency_generator('products'),
-            'orders': self._create_emergency_generator('orders')
-        }
-        
-        # Minimal config
-        minimal_config = {
-            'emergency_config.yaml': '''
-version: "1.0"
-mode: "emergency_fallback"
-reason: "Rapid adaptation failed - using emergency generators"
-
-entities:
-  users: 50
-  products: 100  
-  orders: 75
-
-safety:
-  fallback_only: true
-  validate_output: false
-'''
-        }
-        
-        # Write emergency files
-        await self._write_output_files(output_path, emergency_generators, minimal_config, {})
-        
-        return AdaptationResult(
-            schema_info=schema_info,
-            generated_code=emergency_generators,
-            config_files=minimal_config,
-            templates={},
-            analysis_time=time.time() - self.start_time,
-            success=False,
-            errors=[error_msg]
-        )
-    
     async def _create_minimal_configs(self, schema_info: SchemaInfo) -> tuple[Dict[str, str], Dict[str, str]]:
         """Create minimal configs when template generation fails."""
         config_files = {
@@ -442,7 +340,7 @@ database: "{schema_info.database_name}"
 mode: "minimal_fallback"
 
 entities:
-{chr(10).join(f'  {table.name}: 100' for table in schema_info.tables[:5])}
+{chr(10).join(f'  {table.name}: 100' for table in schema_info.tables)}
 
 settings:
   fallback_mode: true

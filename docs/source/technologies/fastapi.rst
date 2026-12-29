@@ -262,25 +262,21 @@ of a ``500`` body. It also means a client cannot trust the HTTP status code
 alone to detect failure on these two routes; it has to inspect ``success`` in
 the body.
 
-Background tasks for the one real deferred job
---------------------------------------------------
+Forgetting old deployments
+--------------------------
 
-The rapid-deployment endpoint uses ``BackgroundTasks`` to defer cleanup past
-the point the response has already been sent:
+The deployment endpoint remembers each run for an hour, so that its status can
+be fetched. It schedules the removal with a timer on the event loop:
 
 .. code-block:: python
 
-   async def cleanup_deployment(deployment_id: str):
-       await asyncio.sleep(3600)
-       if deployment_id in active_deployments:
-           del active_deployments[deployment_id]
+   asyncio.get_running_loop().call_later(3600, active_deployments.pop, deployment_id, None)
 
-``asyncio.sleep`` does not block the event loop, so this does not stall other
-requests, but it does mean every rapid deployment leaves a coroutine parked
-for an hour, and there is no cap on how many of those can be outstanding at
-once. Schema analyses need no such task: ``api/analyses.py`` keeps the 50 most
-recently used and drops the rest as new ones arrive. Both stores are local to
-the process, so a restart forgets everything in them.
+FastAPI's ``BackgroundTasks`` would be the wrong tool. Those tasks run after the
+response but inside the same request, so one that waits an hour keeps the
+request open for an hour. Schema analyses need no timer: ``api/analyses.py``
+keeps the 50 most recently used. Both stores are local to the process, so a
+restart forgets everything in them.
 
 Testing the endpoints
 ------------------------
@@ -385,9 +381,6 @@ Official documentation
   <https://fastapi.tiangolo.com/tutorial/bigger-applications/>`_: the
   ``APIRouter`` and ``include_router(prefix=..., tags=...)`` pattern behind
   `Router organisation and versioned prefixes`_.
-- `Background Tasks <https://fastapi.tiangolo.com/tutorial/background-tasks/>`_:
-  the ``BackgroundTasks`` mechanism used in
-  `Background tasks for the one real deferred job`_.
 - `Handling Errors <https://fastapi.tiangolo.com/tutorial/handling-errors/>`_:
   custom exception handlers and how they interact with the default error
   paths, background for `Error handling: what a caller actually sees on failure`_.

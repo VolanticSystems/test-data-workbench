@@ -5,7 +5,7 @@ import tempfile
 from pathlib import Path
 
 from test_data_workbench.adaptation.rapid_deployment import RapidAdapter
-from test_data_workbench.core.models import SchemaInfo, EntityType
+from test_data_workbench.cli.demo import build_demo_database, connection_string_for
 
 
 class TestRapidAdapter:
@@ -14,32 +14,11 @@ class TestRapidAdapter:
     def adapter(self):
         return RapidAdapter()
 
-    # -- _create_demo_schema ------------------------------------------------
-
-    def test_demo_schema_created(self, adapter):
-        schema = adapter._create_demo_schema()
-        assert isinstance(schema, SchemaInfo)
-        assert schema.database_name == "demo_ecommerce"
-        assert len(schema.tables) == 3
-
-    def test_demo_schema_has_users_products_orders(self, adapter):
-        schema = adapter._create_demo_schema()
-        table_names = {t.name for t in schema.tables}
-        assert "users" in table_names
-        assert "products" in table_names
-        assert "orders" in table_names
-
-    def test_demo_schema_entity_types(self, adapter):
-        schema = adapter._create_demo_schema()
-        types = {t.entity_type for t in schema.tables}
-        assert EntityType.USER in types
-        assert EntityType.PRODUCT in types
-        assert EntityType.ORDER in types
-
-    def test_demo_schema_tables_have_columns(self, adapter):
-        schema = adapter._create_demo_schema()
-        for table in schema.tables:
-            assert len(table.columns) > 0
+    @pytest.fixture
+    def demo_conn(self, tmp_path):
+        path = tmp_path / "demo.db"
+        build_demo_database(path)
+        return connection_string_for(path)
 
     # -- _create_emergency_generator ----------------------------------------
 
@@ -63,12 +42,12 @@ class TestRapidAdapter:
         assert len(data) == 3
         assert all("id" in r for r in data)
 
-    # -- analyze_and_adapt (with demo fallback) -----------------------------
+    # -- analyze_and_adapt  -----------------------------
 
     @pytest.mark.asyncio
-    async def test_analyze_and_adapt_with_demo(self, adapter):
+    async def test_analyze_and_adapt_with_demo(self, adapter, demo_conn):
         with tempfile.TemporaryDirectory() as temp_dir:
-            result = await adapter.analyze_and_adapt("demo://test", temp_dir)
+            result = await adapter.analyze_and_adapt(demo_conn, temp_dir)
             assert result.success is True
             assert result.analysis_time > 0
             assert len(result.generated_code) > 0
@@ -76,36 +55,24 @@ class TestRapidAdapter:
             assert len(result.templates) > 0
 
     @pytest.mark.asyncio
-    async def test_analyze_and_adapt_creates_files(self, adapter):
+    async def test_analyze_and_adapt_creates_files(self, adapter, demo_conn):
         with tempfile.TemporaryDirectory() as temp_dir:
-            result = await adapter.analyze_and_adapt("demo://test", temp_dir)
+            result = await adapter.analyze_and_adapt(demo_conn, temp_dir)
             output_path = Path(temp_dir)
-            # At least some subdirectories should exist
-            assert output_path.exists()
+            assert result.success is True
+            assert (output_path / "generators" / "users.py").is_file()
 
     @pytest.mark.asyncio
-    async def test_analyze_and_adapt_phase_times(self, adapter):
+    async def test_analyze_and_adapt_phase_times(self, adapter, demo_conn):
         with tempfile.TemporaryDirectory() as temp_dir:
-            await adapter.analyze_and_adapt("demo://test", temp_dir)
+            await adapter.analyze_and_adapt(demo_conn, temp_dir)
             assert len(adapter.phase_times) > 0
-
-    # -- _create_fallback_result --------------------------------------------
-
-    @pytest.mark.asyncio
-    async def test_fallback_result_on_error(self, adapter):
-        adapter.start_time = __import__("time").time()
-        with tempfile.TemporaryDirectory() as temp_dir:
-            result = await adapter._create_fallback_result(
-                Path(temp_dir), "test error"
-            )
-            assert result.success is False
-            assert "test error" in result.errors
 
     # -- _create_minimal_configs --------------------------------------------
 
     @pytest.mark.asyncio
-    async def test_minimal_configs(self, adapter):
-        schema = adapter._create_demo_schema()
+    async def test_minimal_configs(self, adapter, demo_schema):
+        schema = demo_schema
         configs, templates = await adapter._create_minimal_configs(schema)
         assert len(configs) > 0
         assert len(templates) > 0
@@ -121,12 +88,11 @@ class TestRapidAdapter:
             assert file_path.read_text() == "hello world"
 
     @pytest.mark.asyncio
-    async def test_write_file_async_bad_path(self, adapter):
-        """Writing to an invalid path should not raise (logged instead)."""
-        # On Windows or Linux, /dev/null/impossible is invalid
-        bad_path = Path("/dev/null/impossible/path/file.txt")
-        await adapter._write_file_async(bad_path, "data")
-        # Should not raise
+    async def test_write_file_async_bad_path(self, adapter, tmp_path):
+        """A file that cannot be written is an error, not a log line."""
+        (tmp_path / "blocked").write_text("a file, not a directory")
+        with pytest.raises(OSError):
+            await adapter._write_file_async(tmp_path / "blocked" / "file.txt", "data")
 
     # -- _log_phase_times ---------------------------------------------------
 

@@ -1,12 +1,16 @@
 """Deployment endpoints: analyze a schema and write generators for it."""
 
-import logging
 import asyncio
-from fastapi import APIRouter, HTTPException, BackgroundTasks
+import logging
+import tempfile
+from pathlib import Path
+
+from fastapi import APIRouter, HTTPException
 from typing import Dict, Any
 
 from ..models import RapidDeploymentRequest, RapidDeploymentResponse
 from test_data_workbench.adaptation.rapid_deployment import RapidAdapter
+from test_data_workbench.cli.demo import build_demo_database, connection_string_for
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -15,8 +19,7 @@ logger = logging.getLogger(__name__)
 active_deployments: Dict[str, Any] = {}
 
 @router.post("/rapid", response_model=RapidDeploymentResponse)
-async def rapid_deployment(request: RapidDeploymentRequest, 
-                          background_tasks: BackgroundTasks):
+async def rapid_deployment(request: RapidDeploymentRequest):
     """
     Analyze a database schema and write generators, configuration and templates.
 
@@ -37,17 +40,19 @@ async def rapid_deployment(request: RapidDeploymentRequest,
             "target_time": request.target_time
         }
         
+        output_directory = f"generated/{deployment_id}"
+
         # Create rapid adapter
         adapter = RapidAdapter()
         
         # Execute rapid deployment
         result = await adapter.analyze_and_adapt(
             request.connection.connection_string,
-            f"generated/{deployment_id}"
+            output_directory
         )
         
         # Calculate performance metrics
-        target_achieved = result.analysis_time <= request.target_time
+        target_achieved = result.success and result.analysis_time <= request.target_time
         phase_times = getattr(adapter, 'phase_times', {})
         
         # Count outputs
@@ -75,10 +80,8 @@ async def rapid_deployment(request: RapidDeploymentRequest,
             ready_for_team = True
         else:
             next_steps = [
-                "Deployment used emergency fallback",
-                "Check connection string and database access",
-                "Review error logs",
-                "Retry with different parameters"
+                "Nothing was generated; see errors",
+                "Check the connection string and access to the database"
             ]
             ready_for_team = False
         
@@ -90,18 +93,21 @@ async def rapid_deployment(request: RapidDeploymentRequest,
             phase_times=phase_times,
             outputs_created=outputs_created,
             ready_for_team=ready_for_team,
-            next_steps=next_steps
+            next_steps=next_steps,
+            output_directory=output_directory if result.success else None,
+            errors=result.errors
         )
         
         # Update deployment tracking
-        active_deployments[deployment_id]["status"] = "completed"
+        active_deployments[deployment_id]["status"] = "completed" if result.success else "failed"
         active_deployments[deployment_id]["result"] = response
         
-        # Schedule cleanup
-        background_tasks.add_task(cleanup_deployment, deployment_id)
+        # Forget this deployment after an hour. A timer, not a background task:
+        # a task would keep the request open for as long as it waits.
+        asyncio.get_running_loop().call_later(3600, active_deployments.pop, deployment_id, None)
         
         # Log results
-        logger.info(f"Deployment {deployment_id} completed in {result.analysis_time:.1f}s")
+        logger.info(f"Deployment {deployment_id} {'completed' if result.success else 'failed'} in {result.analysis_time:.1f}s")
         
         return response
         
@@ -120,12 +126,8 @@ async def rapid_deployment(request: RapidDeploymentRequest,
             phase_times={},
             outputs_created={},
             ready_for_team=False,
-            next_steps=[
-                "Deployment failed with error",
-                "Check logs for error details", 
-                "Verify connection parameters",
-                "Try again or contact support"
-            ]
+            next_steps=["Deployment failed; see errors"],
+            errors=[str(e)]
         )
 
 @router.get("/rapid/status")
@@ -202,24 +204,16 @@ async def benchmark_deployment():
     
     logger.info("Starting deployment benchmark")
     
-    # Use demo connection string (would be configured)
-    demo_request = RapidDeploymentRequest(
-        connection={
-            "connection_string": "demo://benchmark_database",
-            "timeout": 30
-        },
-        output_preference="standard",
-        target_time=90
-    )
-    
-    # Run benchmark
     try:
         adapter = RapidAdapter()
-        result = await adapter.analyze_and_adapt(
-            "demo://benchmark",
-            "benchmark_output"
-        )
-        
+        with tempfile.TemporaryDirectory() as work:
+            database = Path(work) / "demo.db"
+            build_demo_database(database)
+            result = await adapter.analyze_and_adapt(
+                connection_string_for(database), str(Path(work) / "output"))
+        if not result.success:
+            raise RuntimeError("; ".join(result.errors))
+
         benchmark_result = {
             "benchmark_completed": True,
             "completion_time": result.analysis_time,
@@ -252,12 +246,3 @@ async def benchmark_deployment():
             "error": str(e),
             "recommendation": "Check system health and try again"
         }
-
-async def cleanup_deployment(deployment_id: str):
-    """Background task to clean up old deployment data."""
-    # Wait 1 hour before cleanup
-    await asyncio.sleep(3600)
-    
-    if deployment_id in active_deployments:
-        del active_deployments[deployment_id]
-        logger.info(f"Cleaned up deployment {deployment_id}")

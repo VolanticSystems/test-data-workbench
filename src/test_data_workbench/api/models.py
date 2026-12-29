@@ -195,3 +195,5 @@ class RapidDeploymentResponse(BaseModel):
     outputs_created: Dict[str, int]
     ready_for_team: bool
     next_steps: List[str]
+    output_directory: Optional[str] = None
+    errors: List[str] = Field(default_factory=list)

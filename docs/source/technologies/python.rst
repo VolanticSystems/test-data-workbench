@@ -206,14 +206,13 @@ them overlaps real I/O.
 
 ``SchemaAnalyzer.analyze_production_schema`` in
 ``adaptation/schema_analyzer.py`` is ``async def``. It builds one
-``_analyze_table`` coroutine per discovered table, capped at twenty
-(``table_names[:20]  # Limit for rapid analysis``), and runs them together:
+``_analyze_table`` coroutine per discovered table and runs them together:
 
 .. code-block:: python
 
    tasks = [
        self._analyze_table(engine, inspector, table_name, metadata_only)
-       for table_name in table_names[:20]  # Limit for rapid analysis
+       for table_name in table_names
    ]
    tables = await asyncio.gather(*tasks)
 
@@ -392,8 +391,8 @@ the same ``except Exception:`` and degrade the same way, whether that is
 ``_analyze_table`` returning ``None`` for a table, ``_get_sample_values``
 returning an empty list, or ``analyze_production_schema``'s own top-level
 handler replacing the whole result with an empty, ``database_name="error_fallback"``
-``SchemaInfo``. The only trace left behind is a logged warning or an entry
-in an ``errors: List[str]`` field that a caller has to choose to read; the
+``SchemaInfo``. The reason survives as text in ``analysis_metadata``, and
+``discovery_problem()`` turns it into an error for the CLI and the API, but the
 type of the failure is not distinguishable from the outside.
 
 One specific method inside that same fallback machinery does not do what

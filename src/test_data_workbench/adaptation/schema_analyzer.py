@@ -4,6 +4,7 @@ import asyncio
 import re
 from typing import Dict, List, Optional, Tuple, Set
 from dataclasses import dataclass
+from pathlib import Path
 import pandas as pd
 import sqlalchemy as sa
 from sqlalchemy import text, inspect
@@ -84,6 +85,38 @@ def classify_column_pii(column_name: str) -> Optional[str]:
     return best_category
 
 
+class SchemaDiscoveryError(Exception):
+    """The database could not be read, or has nothing to read."""
+
+
+def discovery_problem(schema: SchemaInfo) -> Optional[str]:
+    """Why this schema cannot be used, or None if it can."""
+    if "error" in schema.analysis_metadata:
+        return f"Could not read the database: {schema.analysis_metadata['error']}"
+    if not schema.tables:
+        skipped = schema.analysis_metadata.get("skipped_tables")
+        if skipped:
+            return f"None of the tables could be read: {', '.join(skipped)}"
+        return "The database has no tables."
+    return None
+
+
+def _describe_error(error: Exception) -> str:
+    if isinstance(error, ModuleNotFoundError):
+        hint = ' Install it with: pip install "test-data-workbench[postgres]"' if error.name == "psycopg2" else ""
+        return f"The database driver '{error.name}' is not installed.{hint}"
+    return str(error).strip().split("\n")[0] or type(error).__name__
+
+
+def _require_sqlite_file(url: sa.engine.URL) -> None:
+    """SQLite creates a missing file on connection, which would hide a mistyped path."""
+    path = url.database
+    if url.get_backend_name() != "sqlite" or not path or path == ":memory:" or path.startswith("file:"):
+        return
+    if not Path(path).is_file():
+        raise FileNotFoundError(f"SQLite file not found: {path}")
+
+
 class SchemaAnalyzer:
     """Reverse-engineer any PostgreSQL e-commerce database schema."""
     
@@ -113,8 +146,10 @@ class SchemaAnalyzer:
         rule detection is skipped entirely. PII column flagging still runs,
         since it is a pure column-name heuristic.
         """
+        engine = None
         try:
             engine = sa.create_engine(connection_string, pool_pre_ping=True)
+            _require_sqlite_file(engine.url)
             inspector = inspect(engine)
 
             # Get database name
@@ -128,10 +163,11 @@ class SchemaAnalyzer:
 
             tasks = [
                 self._analyze_table(engine, inspector, table_name, metadata_only)
-                for table_name in table_names[:20]  # Limit for rapid analysis
+                for table_name in table_names
             ]
 
             tables = await asyncio.gather(*tasks)
+            skipped = [name for name, table in zip(table_names, tables) if table is None]
             tables = [t for t in tables if t is not None]
 
             # Detect relationships
@@ -151,6 +187,7 @@ class SchemaAnalyzer:
                 analysis_metadata={
                     'total_tables': len(table_names),
                     'analyzed_tables': len(tables),
+                    'skipped_tables': skipped,
                     'analysis_type': 'rapid_production',
                     'metadata_only': metadata_only,
                 },
@@ -158,14 +195,17 @@ class SchemaAnalyzer:
             )
 
         except Exception as e:
-            # Fallback to minimal schema for team safety
+            # An empty schema carrying the reason; see discovery_problem().
             return SchemaInfo(
                 database_name="error_fallback",
                 tables=[],
                 relationships=[],
                 business_rules=[],
-                analysis_metadata={'error': str(e), 'fallback_mode': True}
+                analysis_metadata={'error': _describe_error(e), 'fallback_mode': True}
             )
+        finally:
+            if engine is not None:
+                engine.dispose()
     
     async def _analyze_table(self, engine: sa.Engine, inspector, table_name: str,
                               metadata_only: bool = False) -> Optional[Table]:

@@ -8,11 +8,16 @@ import json
 from typing import Optional
 
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.progress import Progress, SpinnerColumn, TextColumn
 from rich.table import Table
 
-from test_data_workbench.adaptation.schema_analyzer import SchemaAnalyzer
+from test_data_workbench.adaptation.schema_analyzer import (
+    SchemaAnalyzer,
+    SchemaDiscoveryError,
+    discovery_problem,
+)
 from test_data_workbench.core.models import SchemaInfo
 
 console = Console()
@@ -46,7 +51,11 @@ def add_subparser(subparsers: "argparse._SubParsersAction") -> argparse.Argument
 
 
 def _run(args: argparse.Namespace) -> int:
-    asyncio.run(analyze_schema(args.connection, args.output, args.format, args.metadata_only))
+    try:
+        asyncio.run(analyze_schema(args.connection, args.output, args.format, args.metadata_only))
+    except SchemaDiscoveryError as e:
+        console.print(f"[bold red]Analysis failed:[/bold red] {escape(str(e))}")
+        return 1
     return 0
 
 
@@ -72,10 +81,13 @@ async def analyze_schema(connection_string: str, output_file: Optional[str] = No
                 connection_string, metadata_only=metadata_only
             )
             progress.remove_task(task)
-        except Exception as e:
+        except Exception:
             progress.remove_task(task)
-            console.print(f"[bold red]Analysis failed:[/bold red] {e}")
             raise
+
+    problem = discovery_problem(schema_info)
+    if problem:
+        raise SchemaDiscoveryError(problem)
 
     if format == "table":
         display_table_format(schema_info)
@@ -87,7 +99,18 @@ async def analyze_schema(connection_string: str, output_file: Optional[str] = No
     if output_file and format == "table":
         save_analysis_results(schema_info, output_file)
 
+    # JSON output carries the same list, and must stay parseable.
+    if format != "json":
+        print_skipped_tables(schema_info, console)
+
     return schema_info
+
+
+def print_skipped_tables(schema_info: SchemaInfo, target: Console) -> None:
+    """Warn about tables that were left out because they could not be read."""
+    skipped = schema_info.analysis_metadata.get("skipped_tables")
+    if skipped:
+        target.print(f"[bold yellow]Left out, because they could not be read:[/bold yellow] {escape(', '.join(skipped))}")
 
 
 def display_table_format(schema_info: SchemaInfo) -> None:
