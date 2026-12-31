@@ -1,6 +1,7 @@
 """Structural checks for generators and scenarios."""
 
 import ast
+import threading
 from typing import List, Dict, Any, Optional
 from pathlib import Path
 from dataclasses import dataclass
@@ -8,6 +9,43 @@ from dataclasses import dataclass
 import yaml
 
 from test_data_workbench.core.models import ValidationResult, SchemaInfo
+
+
+MAX_LINE_LENGTH = 20_000
+_PARSE_STACK_BYTES = 64 * 1024 * 1024
+_stack_size_lock = threading.Lock()
+
+
+def parse_untrusted(code: str) -> ast.AST:
+    """Parse source that may be written to exhaust the parser.
+
+    Deeply nested source makes the parser recurse. On a thread with a small
+    stack that can overflow the stack and end the process before Python's own
+    limits apply, so the parsing is done on a thread with a large one.
+    """
+    if any(len(line) > MAX_LINE_LENGTH for line in code.splitlines()):
+        raise ValueError(f"a line is longer than {MAX_LINE_LENGTH} characters")
+
+    outcome: Dict[str, Any] = {}
+
+    def parse() -> None:
+        try:
+            outcome["tree"] = ast.parse(code)
+        except BaseException as error:  # Reported to the caller below.
+            outcome["error"] = error
+
+    # The stack size applies to threads created after it is set, process-wide.
+    with _stack_size_lock:
+        previous = threading.stack_size(_PARSE_STACK_BYTES)
+        try:
+            thread = threading.Thread(target=parse, name="parse-untrusted")
+            thread.start()
+        finally:
+            threading.stack_size(previous)
+    thread.join()
+    if "error" in outcome:
+        raise outcome["error"]
+    return outcome["tree"]
 
 
 class _PlainLoader(yaml.SafeLoader):
@@ -218,7 +256,7 @@ class GeneratorValidator:
         
         # Parse AST. Deeply nested or malformed input raises more than SyntaxError.
         try:
-            tree = ast.parse(code)
+            tree = parse_untrusted(code)
         except (SyntaxError, ValueError, RecursionError, MemoryError) as e:
             return ValidationResult(
                 valid=False,

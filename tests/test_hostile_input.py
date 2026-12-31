@@ -278,7 +278,11 @@ class TestApiLimits:
         ("generator", "x = " + "-" * 100_000 + "1"),
         ("generator", "x" + ".a" * 50_000),
         ("generator", "x = 1\0"),
-    ], ids=["aliases", "nesting", "long number", "minus signs", "attributes", "null byte"])
+        ("generator", "x = (" + "-\n" * 60_000 + "1)"),
+        ("generator", "x = (y" + "\n.a" * 60_000 + ")"),
+        ("generator", "(\n" * 20_000),
+    ], ids=["aliases", "nesting", "long number", "minus signs", "attributes", "null byte",
+            "minus signs on many lines", "attributes on many lines", "brackets on many lines"])
     def test_malformed_content_is_an_answer_not_a_crash(self, client, kind, content):
         started = time.perf_counter()
         response = client.post("/v4/validation/validate-contribution", json={
