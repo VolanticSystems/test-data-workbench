@@ -13,7 +13,7 @@ The tool's entire premise is that it does not know your schema ahead of
 time: point it at a connection string, and it has to discover tables,
 columns, types, primary keys, and foreign keys on its own, across whatever
 database engine is on the other end. Hand writing that discovery per
-database dialect is not a reasonable ask, and getting it wrong quietly
+database dialect is impractical, and getting it wrong quietly
 (missing a foreign key, misreading a type) would corrupt everything
 downstream that depends on the discovery being correct.
 
@@ -21,10 +21,10 @@ SQLAlchemy solves exactly this. Its Core layer and reflection ``Inspector``
 give one consistent API for reading a database's own structure back,
 whether that database is the SQLite file ``tdw demo`` builds for you or a
 production PostgreSQL instance. It is listed as a direct dependency in
-``pyproject.toml`` (``sqlalchemy>=2.0.23``), not an optional one, and it is
-imported in exactly one file of the package,
-``src/test_data_workbench/adaptation/schema_analyzer.py``. Once that file
-has done its job, nothing downstream needs SQLAlchemy again.
+``pyproject.toml`` (``sqlalchemy>=2.0.23``), not an optional one, and schema
+reflection is confined to one file,
+``src/test_data_workbench/adaptation/schema_analyzer.py``. The API models use
+it only to parse connection URLs.
 
 The idea underneath
 -------------------
@@ -339,8 +339,8 @@ with hundreds of tables on a distant server takes the sum of all its queries. Se
 fails with a message that names the missing driver and the command that installs
 it.
 
-Learn more resources
---------------------
+Further reading
+---------------
 
 Official documentation
 ~~~~~~~~~~~~~~~~~~~~~~

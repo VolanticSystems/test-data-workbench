@@ -46,7 +46,7 @@ Every page stands on its own, so start wherever your question is.
 **Deciding whether this is the right tool.** :doc:`introduction/the-problem`
 explains why test data is harder than it looks and how the usual approaches
 fail. :doc:`introduction/the-approach` explains what this tool does instead and
-why it emits code rather than rows. :doc:`introduction/scope` is the honest
+why it emits code rather than rows. :doc:`introduction/scope` sets the
 boundary: who it is for, when it is the wrong choice, and what it will never do.
 
 **Getting it running.** :doc:`getting-started/installation` and

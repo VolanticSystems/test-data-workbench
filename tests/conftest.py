@@ -4,7 +4,7 @@ import pytest
 from test_data_workbench.core.models import (
     SchemaInfo, Table, Column, Relationship, BusinessRule,
     EntityType, ConstraintType, GeneratorConfig, ScenarioConfig,
-    AdaptationResult, ValidationResult, DemoScenario, DemoStatus,
+    AdaptationResult, ValidationResult,
 )
 from test_data_workbench.core.feature_flags import FeatureFlags
 from test_data_workbench.core.defensive_manager import DefensiveGeneratorManager

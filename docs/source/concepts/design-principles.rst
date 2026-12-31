@@ -41,12 +41,11 @@ no hidden model, no opaque configuration resolution. What you see in
 
 **Correctability.** When the tool misreads a column, the fix is one obvious line
 of Python, not a new entry in a configuration DSL that you must first learn.
-Heuristic classification is *always* going to be wrong sometimes; the design
-assumption is that being wrong in a way you can trivially fix beats being wrong
-in a way you have to work around.
+Heuristic classification will sometimes be wrong; the design assumption is that
+an error you can fix in one line is better than one you have to work around.
 
-**Ownership.** Generated generators are yours. Commit them, extend them, code-
-review them like any other module. The tool can leave your project entirely and
+**Ownership.** The generated code is yours. Commit it, extend it, and review it
+like any other module. The tool can leave your project entirely and
 the fixtures keep working.
 
 Degrade, never fail

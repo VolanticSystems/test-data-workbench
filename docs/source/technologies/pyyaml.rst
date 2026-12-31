@@ -179,8 +179,8 @@ no harm here, since nothing in the project rewrites a file it has read. But
 ``tdw deploy --force`` writes the scenarios anew, and your edits and comments
 are lost.
 
-Learn more resources
----------------------
+Further reading
+---------------
 
 **Official documentation**
 
@@ -211,8 +211,7 @@ Learn more resources
   project uses.
 - `YAML: The Norway Problem <https://www.bram.us/2022/01/11/yaml-the-norway-problem/>`_
   (Bram.us): the canonical write-up of the unquoted-``NO``-becomes-``false``
-  failure, with the real-world incident this page's type-coercion warning
-  draws on.
+  failure.
 
 **Videos**
 

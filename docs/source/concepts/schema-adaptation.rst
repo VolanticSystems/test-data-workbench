@@ -34,23 +34,21 @@ scenario, and it appears in the reports. It does not decide what goes into a
 column; that follows from the column itself, as described in
 :doc:`fallback-ladder`.
 
-This is a heuristic, and heuristics have edges. The design accepts that
-classification will sometimes be wrong and keeps the consequence small: a wrong
-row count, which is one number in a YAML file.
+Classification is heuristic. The design accepts that classification will
+sometimes be wrong and keeps the consequence small: a wrong row count, which is
+one number in a YAML file.
 
-A worked limitation
--------------------
+An example
+----------
 
-A concrete example of the edge, preserved because it is instructive: substring
-matching does not always align with human intuition about word membership. A
-table named ``categories`` is not matched by the pattern ``category``, because
-``categories`` decomposes as ``categori`` + ``es``, and ``category`` is not a
-substring of it. The result is that a plainly-named table can land in the
-``unknown`` bucket.
+For example, matching is by substring, so plurals that change spelling are not
+recognized. A table named ``categories`` is not matched by the pattern
+``category``, because ``categories`` decomposes as ``categori`` + ``es``, and
+``category`` is not a substring of it. The result is that a plainly-named table
+can land in the ``unknown`` bucket.
 
-This is documented rather than papered over for a reason. An ``unknown`` table
-still gets the same quality of values as any other, and the default row count
-for its scenario. The classifier being imperfect is survivable by design.
+The effect is limited: an ``unknown`` table gets values of the same quality as
+any other, and the default row count for its scenario.
 
 Relationships
 =============

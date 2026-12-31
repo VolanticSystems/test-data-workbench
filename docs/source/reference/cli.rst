@@ -76,6 +76,8 @@ that needs attention and every other note, by table and column.
      - Nothing was written: for instance, the database could not be read, or a
        file already exists.
    * - 2
+     - The command line was not valid.
+   * - 3
      - The files were written, but some rows would be refused.
 
 ``generate.py``

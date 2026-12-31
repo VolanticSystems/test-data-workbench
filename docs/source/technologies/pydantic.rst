@@ -4,7 +4,7 @@ Pydantic
 
 Test Data Workbench's primary interface is the ``tdw`` command line tool; the
 FastAPI layer described in :doc:`fastapi` is an optional second interface
-that lets a team member run the same schema-analysis and generation
+that lets other programs and users run the same schema-analysis and generation
 operations over HTTP. The moment an operation is reachable over HTTP, its
 input is no longer something the program controls: a JSON body can be
 missing fields, hold the wrong type, or simply be malformed. Pydantic is the
@@ -197,9 +197,9 @@ side, but the bare word is already overloaded inside this codebase:
 ``src/test_data_workbench/core/validators.py`` defines ``SchemaValidator``,
 ``GeneratorValidator``, and ``TeamContributionValidator``, all built around a
 shared ``ValidationResult`` dataclass (see :doc:`python`). The flag itself
-turns on ``check_constraints`` from ``adaptation/constraint_check.py``. Naming the Pydantic attribute ``validate_output`` instead of
-``validate`` keeps that one boolean from colliding, in name only, with the
-broader concept of validating a team contribution. ``populate_by_name=True``
+turns on ``check_constraints`` from ``adaptation/constraint_check.py``. Naming
+the Pydantic attribute ``validate_output`` instead of ``validate`` keeps that
+boolean distinct from the validator classes. ``populate_by_name=True``
 is what still allows the model to be built from Python code using the
 attribute name ``validate_output`` directly, rather than only accepting the
 alias; without it, only ``validate=`` would work as a constructor keyword.
@@ -356,8 +356,8 @@ with no ``response_model`` at all. For those routes none of Pydantic's
 guarantees, request or response, apply; they are ordinary FastAPI JSON
 responses that happen to sit next to Pydantic-backed ones in the same file.
 
-Learn more resources
-----------------------
+Further reading
+---------------
 
 **Official documentation**
 

@@ -7,7 +7,7 @@ This walks through the whole flow in a few minutes, starting from nothing.
 The zero-setup path
 ===================
 
-If you just want to see it work, ``tdw demo`` needs no database of your own:
+To see the tool work without a database of your own, run ``tdw demo``:
 
 .. code-block:: bash
 
@@ -64,7 +64,7 @@ The result:
 
 Deploy runs each generator once and prints whether the rows satisfy the schema.
 Read what it lists under *Needs attention* and *Notes*, if anything. It exits
-with 2 if the files were written but some rows would be refused.
+with 3 if the files were written but some rows would be refused.
 
 Generate linked data
 ====================

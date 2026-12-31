@@ -199,18 +199,15 @@ is left to the reader: a quantity and a percentage look the same here.
 Sharp edges and limits
 ----------------------------------------------------------------------
 
-**The dependency is heavy; the usage is light.** ``pandas>=2.1.3`` is a
+**The dependency is large relative to its use.** ``pandas>=2.1.3`` is a
 required base dependency, not an extra, and pandas pulls in NumPy as its
 own required dependency underneath it. Installing this project means
 installing both, on every machine that runs ``pip install
 test-data-workbench``, for a CLI tool where a user feels startup latency
 directly. What that buys, in this codebase, is one ``pd.read_sql`` call, a
 ``.dropna()``, two ``.head()`` calls, a ``.dtype`` comparison, and a
-``.min()``/``.max()`` pair, confined to two methods in one file. That gap
-between the weight of the dependency and the amount of it actually
-exercised is real and worth naming plainly: measured against what pandas
-is built to do, joins, groupby aggregation, reshaping, time series
-alignment, this project uses almost none of it.
+``.min()``/``.max()`` pair, confined to two methods in one file. The project
+uses only a small part of pandas.
 
 **The import cost is paid on every run, not only when the pandas code
 path executes.** ``import pandas as pd`` sits at module level, at the top
@@ -221,32 +218,11 @@ and ``tdw deploy`` invocation, including ones run with
 without ever calling into pandas. The import happens regardless of that
 flag; only the work behind it is conditional.
 
-**The same job would plainly fit in the standard library.** Nothing in
-``_detect_business_rules`` or ``_analyze_data_patterns`` needs a
-DataFrame's alignment, joins, or grouping. This is not a hypothetical
-rewrite: ``_count_rows``, in this same ``schema_analyzer.py``, queries the
-database using plain ``conn.execute(query)``. The same approach would work
-here: transpose the row objects ``conn.execute(query)`` already returns
-into per-column lists, filter ``None`` values with a list comprehension in
-place of ``dropna()``, slice the first five values in place of ``.head()``,
-check ``isinstance(val, (int, float))`` per sampled value in place of the
-``.dtype`` comparison, and use the ``min()``/``max()`` builtins in place
-of the Series methods.
+**The work is small.** At most 100 rows from each of five tables are examined,
+so pandas' performance advantages do not apply, and the standard library could
+do the same job.
 
-**The dataset is always small enough that pandas' actual advantages never
-come into play.** Every query here is capped with ``LIMIT 100``, and the
-loop that issues it stops after ``tables[:5]``, five tables. Columnar
-storage and vectorized reductions earn their keep on data too large to
-iterate row by row in pure Python at acceptable speed; on at most 100
-rows, a Python ``for`` loop, ``min()``, and ``max()`` would not be
-measurably slower. pandas' known large-table weaknesses, ``read_sql``
-materializing an entire result set in memory rather than streaming it, or
-per-column operations scaling with row count, are consequently untested
-by this code path. The cap makes them moot here, but it also means the
-tool never exercises the case pandas is actually built for.
-
-**The one place a vectorized pandas operation would be the idiomatic
-choice, it is not used.** pandas ships ``Series.str``, a vectorized
+**The pattern checks are not vectorized.** pandas ships ``Series.str``, a vectorized
 string-matching API, for exactly the kind of email- and phone-pattern
 check ``_analyze_data_patterns`` performs. The actual code instead calls
 ``col_data.head()`` to pull out five plain Python values and checks each
@@ -262,9 +238,9 @@ specific dtype strings. A column that reflects as 32-bit (``int32``,
 column, is silently excluded from the range check, with
 no error and nothing in the result noting it was skipped.
 ``pandas.api.types.is_numeric_dtype`` exists for exactly this kind of
-check and is not used here.
+check.
 
-Learn more resources
+Further reading
 ----------------------------------------------------------------------
 
 Official documentation

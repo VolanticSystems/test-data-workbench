@@ -16,8 +16,8 @@ job, and the only one it has in this codebase.
 
 ``uvicorn`` is a plain dependency in ``pyproject.toml``, ``uvicorn>=0.24.0``
 under ``[project]`` ``dependencies``, not under
-``[project.optional-dependencies]``. ``import uvicorn`` appears in exactly
-one file in the whole repository: ``api/main.py``. The CLI, the schema
+``[project.optional-dependencies]``. ``import uvicorn`` appears in only one
+file of the package: ``api/main.py``. The CLI, the schema
 analyzer, the generator factory, none of the engine code this project exists
 to ship knows Uvicorn is there. It is entirely confined to the optional HTTP
 door onto that engine (see :doc:`fastapi` for what is behind that door).
@@ -203,16 +203,15 @@ a real, factual tradeoff: less raw throughput and higher latency under heavy
 concurrent load than the same code would get from the ``[standard]`` extra,
 in exchange for one fewer set of compiled dependencies to install. Given how
 secondary this API layer is to the CLI in this project (see :doc:`fastapi`),
-that is a defensible choice, but it is a choice, not an oversight to leave
-undocumented.
+that is a defensible choice, and it is deliberate.
 
 **Reload must never run in production, and nothing here enforces that.**
 ``--reload`` defaults off, but it is a bare flag with no environment check
 around it (see `Reload for development`_). Beyond the dropped-request and
 overhead concerns, reload mode and multi-worker mode are mutually exclusive
 in Uvicorn: a reload-enabled process cannot also run more than one worker.
-Passing ``--reload`` to a deployed instance is a discipline problem, not
-something the code prevents.
+Passing ``--reload`` to a deployed instance must be prevented operationally;
+the code does not do so.
 
 **One process here is one event loop on one core.** The start command has no
 ``--workers`` option, and ``uvicorn.run()`` is called with no ``workers=``
@@ -228,7 +227,7 @@ so several would not share them.
 test_data_workbench.api.main:app --host 0.0.0.0`` yourself bypasses it. The host
 name check is part of the application and stays in force.
 
-**IPv6 loopback works, by way of an odd entry.** ``--host ::1`` starts, and a
+**IPv6 loopback needs an extra allow-list entry.** ``--host ::1`` starts, and a
 request addressed to ``[::1]`` is accepted. Older versions of Starlette cut the
 host at its first colon, so the list of allowed hosts also contains ``[``, which
 matches any IPv6 address. That is safe, since an address, unlike a name, cannot
@@ -245,8 +244,8 @@ imports ``test_data_workbench.api.main:app`` itself, which is what lets
 package, and nothing checks it until the server starts, so ``tests/test_api.py``
 resolves it the same way Uvicorn does.
 
-Learn more resources
----------------------
+Further reading
+---------------
 
 Official documentation
 ~~~~~~~~~~~~~~~~~~~~~~~

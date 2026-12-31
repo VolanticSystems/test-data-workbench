@@ -12,9 +12,8 @@ Why Rich
 
 The ``tdw`` command is this project's primary interface. ``pyproject.toml`` registers
 it as the package's only console script, ``tdw = "test_data_workbench.cli.main:main"``
-under ``[project.scripts]``, and this documentation site's own technology overview
-describes the alternative, FastAPI, as "the optional REST interface, with automatic
-OpenAPI docs" (:doc:`fastapi`). Every one of the four subcommands ``cli/main.py``
+under ``[project.scripts]``, and the alternative, FastAPI, is optional
+(:doc:`fastapi`). Every one of the four subcommands ``cli/main.py``
 registers (``analyze``, ``deploy``, ``validate``, ``demo``) reports to the
 terminal: a discovered table list, a
 deployment's phase-by-phase status, a validation verdict. For most
@@ -303,15 +302,14 @@ output holds nothing but JSON and can be piped into another program.
 Sharp edges and limits
 ------------------------------------------------------------------------------------------
 
-**The presentation layer is barely tested.** ``tests/test_cli.py`` runs every
+**Test coverage of the presentation layer is limited.** ``tests/test_cli.py`` runs every
 subcommand's ``main()`` in-process and does assert on some literal text captured
 through ``capsys``, and ``tests/test_hostile_input.py`` checks that database names
 cannot control the terminal. Nothing in the test suite
 asserts on a ``Table``'s column count, a ``Panel``'s title or border color, or how
 many times ``Live.update()`` fires.
 
-**TTY detection is entirely automatic and entirely unverified by this project's own
-tests.** None of the four CLI files call ``isatty()``, set ``force_terminal``, or read
+**Terminal detection is left to Rich and is not tested directly.** None of the four CLI files call ``isatty()``, set ``force_terminal``, or read
 ``NO_COLOR``, so whether ANSI codes get emitted at all is delegated completely
 to Rich's own detection (see `The idea underneath`_). That works, and pytest's
 ``capsys`` fixture is itself a non-terminal file object, so the whole test suite
@@ -356,7 +354,7 @@ builtin ``print("\nCancelled by user.", file=sys.stderr)`` rather than going thr
 any module's ``console``. The help and usage texts come from ``argparse`` and do not
 use Rich either.
 
-Learn more resources
+Further reading
 ------------------------------------------------------------------------------------------
 
 Official documentation
@@ -396,8 +394,7 @@ Videos
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 - `Get rich quick with Python (package by Will McGugan) <https://www.youtube.com/watch?v=nAOqfDurDpU>`_
-  (Rodrigo): a focused walkthrough of the Rich package itself, verified via
-  YouTube's oEmbed API.
+  (Rodrigo): a focused walkthrough of the Rich package itself.
 - `Terminal magic with Rich and Textual - Talk Python to Me Ep.336 <https://www.youtube.com/watch?v=laWyjfzur28>`_
   (Talk Python): a longer conversation with Rich's creator, Will McGugan, about its
-  design goals, verified via YouTube's oEmbed API.
+  design goals.

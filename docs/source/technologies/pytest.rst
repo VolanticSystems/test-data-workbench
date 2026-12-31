@@ -10,8 +10,8 @@ pytest is the tool that catches that gap.
 Why pytest
 ----------
 
-The project needs a test runner that can express three things without
-fighting the framework: fixtures composed from other fixtures (a schema
+The project needs a test runner that can express three things directly:
+fixtures composed from other fixtures (a schema
 built from tables built from columns), async tests (much of the analysis
 and deployment path is ``async def``), and enough test files that plain
 ``assert`` statements with readable failure output matter more than they
@@ -19,9 +19,10 @@ would in a five-file project. pytest gives all three natively: fixtures,
 ``pytest-asyncio`` integration, and assertion introspection that reports
 what a failed ``assert`` actually compared, with no custom assertion
 methods to learn. The suite has 575 tests in 21 modules under ``tests/``,
-counting each parametrized case. It runs on every push across three Python
-versions and two operating systems, and it is the reason the project can claim
-that a database accepts the rows its generated code produces.
+counting each parametrized case. It runs on every pull request and every push
+to ``main``, across three Python versions and two operating systems, and it is
+the reason the project can claim that a database accepts the rows its generated
+code produces.
 
 The idea underneath
 --------------------
@@ -164,10 +165,9 @@ Testing generated code by executing it
 ----------------------------------------
 
 Checking that generated source passes ``compile(code, ..., "exec")`` proves that
-it parses, and nothing more. That gap once let a real bug ship: several templates
-used a name that only one of them defined, and raised ``NameError`` the moment
-``generate()`` ran. ``tests/test_generated_execution.py`` exists because of it.
-It executes the source in an isolated namespace, takes the one class ending in
+it parses, and nothing more. A module can compile and still raise ``NameError``
+when ``generate()`` runs. ``tests/test_generated_execution.py`` guards against
+that. It executes the source in an isolated namespace, takes the one class ending in
 ``Generator``, and calls it for real:
 
 .. code-block:: python
@@ -277,7 +277,7 @@ declared types and their families, table definitions to deploy. From
 
 Each tuple becomes its own test ID in the pytest report, so a failure names
 the exact column-name pattern that broke rather than reporting one failure
-for a loop over 30-odd cases.
+for a loop over all cases.
 
 Mocking, and mostly not needing it
 ------------------------------------
@@ -358,8 +358,8 @@ default (non-``metadata_only``) path: SELECTs against table data ARE issued.
 Its docstring explains why: if that assertion ever failed, it would mean the
 SQL-capture mechanism itself was broken, which would make the
 zero-queries test above a false pass rather than a real one. Testing the
-capture mechanism's ability to detect data access is what gives the
-negative assertion teeth.
+capture mechanism's ability to detect data access is what makes the negative
+assertion meaningful.
 
 ``tests/test_postgres_integration.py`` goes one step further and tests
 against a real PostgreSQL server rather than SQLite, because the two differ in
@@ -452,26 +452,21 @@ mistake, would silently become an asyncio test too, rather than failing
 loudly as "async def used without a marker" the way strict mode would.
 Auto mode trades that guardrail for the convenience of never having to
 remember the decorator, which is a reasonable trade at this suite's current
-size and consistency, but it is a trade, not a free improvement.
+size and consistency.
 
-**Rigor is not even across the suite.** ``tests/test_integration.py`` is older
-and looser than the rest: assertions like
-``assert len(generator_set.generators) >= 2`` and
+**Assertion strictness varies.** ``tests/test_integration.py`` makes broad
+smoke checks: assertions like ``assert len(generator_set.generators) >= 2`` and
 ``assert result.valid or len(result.errors) == 0`` tolerate a wide range of
-outcomes. A reader looking for a model for a new test should look at
-``test_insertable.py`` or ``test_metadata_only.py`` instead.
+outcomes. For new tests, follow ``test_insertable.py`` or
+``test_metadata_only.py``.
 
-**No property-based testing.** Every test in the suite is example-based, a
-concrete input mapped to a concrete expected output, including the large
-``@pytest.mark.parametrize`` tables in ``tests/test_pii_detection.py``.
-There is no Hypothesis (or similar) dependency and no generated-input
-fuzzing anywhere in ``tests/``. For a project whose core claim is that it
-adapts correctly to *arbitrary* schemas, the schemas actually exercised in
-tests are all hand-written and small; a schema shape nobody thought to write
-down is untested by construction.
+**No property-based testing library.** ``tests/test_random_schemas.py``
+generates randomized schemas from fixed seeds and loads the rows into SQLite.
+It does not use Hypothesis, so a failing schema is not automatically reduced to
+a minimal case.
 
-Learn more resources
-----------------------
+Further reading
+---------------
 
 Official documentation
 ~~~~~~~~~~~~~~~~~~~~~~~

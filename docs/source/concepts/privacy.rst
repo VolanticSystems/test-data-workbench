@@ -53,8 +53,8 @@ Passwords
 A connection string usually contains a password. The CLI removes it from error
 messages (a password shorter than four characters is left alone, since replacing
 it would garble ordinary words), and the API never returns or logs a submitted
-connection string. A
-password typed on a command line may still end up in your shell's history.
+connection string. A password typed on a command line may still end up in your
+shell's history.
 
 PII flagging
 ============
@@ -86,6 +86,6 @@ following, each of which is a substantial field in its own right:
 - **Production-data masking.** Preserving the statistical shape of real data
   while anonymizing it is a different product with a different risk profile.
 
-Naming these explicitly is the point of the chapter. A tool that gestures at
+Naming these explicitly is the point of the chapter. A tool that claims
 "privacy" without saying which guarantees it does and does not make is harder to
 trust than one that draws the line clearly.

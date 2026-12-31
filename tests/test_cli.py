@@ -121,7 +121,7 @@ class TestAnalyze:
         conn = _make_minimal_db(tmp_path / "mini2.db")
         main(["analyze", conn, "--format", "summary"])
         captured = capsys.readouterr()
-        # A representative sample of the emoji the original hackathon tool used.
+        # Console output must stay free of emoji.
         for banned in ("\U0001F50D", "✅", "❌", "\U0001F680"):
             assert banned not in captured.out
 

@@ -7,7 +7,7 @@ import uuid
 
 
 class EntityType(Enum):
-    """Common e-commerce entity types for classification."""
+    """Entity types used to classify tables."""
     USER = "user"
     CUSTOMER = "customer"
     PRODUCT = "product"
@@ -74,7 +74,7 @@ class Relationship:
     to_table: str
     from_column: str
     to_column: str
-    relationship_type: str  # "one_to_one", "one_to_many", "many_to_many"
+    relationship_type: str  # "many_to_one", "one_to_one", "one_to_many", "many_to_many"
     strength: float = 1.0  # Confidence score 0-1
     required: bool = True  # False when the reference may be null
 
@@ -177,7 +177,7 @@ class GeneratorConfig:
 
 @dataclass
 class ScenarioConfig:
-    """Business scenario configuration."""
+    """Row counts for one scenario."""
     name: str
     description: str
     entities: Dict[str, int]  # entity_type -> count
@@ -187,7 +187,7 @@ class ScenarioConfig:
 
 @dataclass
 class AdaptationResult:
-    """Results from rapid adaptation workflow."""
+    """Result of a deployment."""
     schema_info: SchemaInfo
     generated_code: Dict[str, str]  # table name -> code content
     config_files: Dict[str, str]    # filename -> config content
@@ -204,28 +204,8 @@ class AdaptationResult:
 
 @dataclass
 class ValidationResult:
-    """Results from team contribution validation."""
+    """Result of validating a generator or scenario."""
     valid: bool
     errors: List[str] = field(default_factory=list)
     warnings: List[str] = field(default_factory=list)
     suggestions: List[str] = field(default_factory=list)
-
-
-@dataclass
-class DemoScenario:
-    """Demonstration scenario configuration."""
-    name: str
-    description: str
-    required_features: List[str]
-    fallback_features: List[str]
-    demo_data: Dict[str, Any]
-    success_criteria: List[str]
-
-
-@dataclass
-class DemoStatus:
-    """Current demonstration readiness status."""
-    ready_scenarios: List[DemoScenario]
-    blocked_scenarios: List[DemoScenario] 
-    fallback_plan: Optional[DemoScenario]
-    confidence_score: float

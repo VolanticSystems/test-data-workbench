@@ -2,14 +2,13 @@
 Stack overview
 ==============
 
-Every page here stands on its own. Take the one that answers your question and
-ignore the rest; nothing assumes you have read anything else.
+Every page here stands on its own. Each can be read independently.
 
 Each page follows the same shape: why the technology is here, the idea
 underneath it, how this project actually uses it, the sharp edges worth knowing,
-and verified links for going deeper. Everything described is grounded in code
-that exists in this repository. Where the implementation has limits, the page
-says so.
+and links for further reading. Everything described is grounded in code that
+exists in this repository. Where the implementation has limits, the page says
+so.
 
 The stack is deliberately small. Every dependency below is one a user has to
 install and trust, so each one has to earn its place.
@@ -43,8 +42,8 @@ Reading the database
      - Schema reflection, the Inspector, which queries touch your rows, foreign
        keys as a dependency graph, and the DB-API driver layer underneath.
    * - :doc:`pandas`
-     - The DataFrame, what it is used for here, and whether a dependency that
-       heavy earns its place in a command-line tool.
+     - The DataFrame, what it is used for here, and the cost of the
+       dependency.
 
 Generating the code
 ===================
@@ -59,7 +58,7 @@ Generating the code
      - Synthetic values, how a column's type and name choose them, seeding, and
        uniqueness.
    * - :doc:`jinja2`
-     - A web templating engine pressed into generating Python source, where
+     - A web templating engine applied to generating Python source, where
        indentation is semantic and autoescaping would do harm.
 
 The interfaces
@@ -113,7 +112,5 @@ Testing
 What is not here
 ================
 
-Earlier generations of this tool carried Redis, Docker, and a heavier runtime
-stack. This generation dropped them. A schema-adaptive generator that emits code
-does not need a caching layer or a message broker to do its job. The short stack
-is a design choice, not an omission.
+The tool needs no Redis, message broker or container runtime. A schema-adaptive
+generator that emits code does not require them.

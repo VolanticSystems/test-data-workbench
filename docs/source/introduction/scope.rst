@@ -3,7 +3,7 @@ Scope and boundaries
 ====================
 
 A tool is easier to trust when it says plainly what it does not do. This page
-is the honest boundary of the thing.
+sets out where Test Data Workbench fits and where it does not.
 
 Who it is for
 =============
@@ -23,9 +23,9 @@ to work against. In practice that covers:
 When it is the wrong tool
 =========================
 
-It earns nothing on a schema small enough to fixture by hand in an afternoon.
-Three tables with obvious columns do not need reflection, classification, and
-code generation; they need twenty lines of setup and less ceremony.
+It adds little on a schema small enough to cover with hand-written fixtures in
+an afternoon. Three tables with obvious columns do not need reflection,
+classification, and code generation; twenty lines of setup will do.
 
 It is also the wrong choice when the requirement is *statistical* fidelity:
 data whose distributions, correlations, and edge-case frequencies match a real

@@ -4,8 +4,8 @@ Faker
 
 Faker supplies the values that have to look like something: names, email
 addresses, streets, text. Numbers, dates and choices come from Python's own
-``random`` module. Faker shows up in this project in two genuinely different
-roles, and telling them apart is the point of this chapter.
+``random`` module. Faker has two distinct roles in this project, described
+below.
 
 Why Faker
 -----------------------------------------------------------------------------------------------------
@@ -21,10 +21,9 @@ kinds of fields a real schema tends to have (``email``, ``name``, ``address``,
 
 ``pyproject.toml`` pins ``faker>=20.1.0`` as a plain runtime dependency, listed
 alongside ``sqlalchemy`` and ``code-generation`` in the project's own
-``keywords``. That placement is a signal worth noting: Faker is not a
-development-only convenience the tool uses internally and then discards. As
-the next section explains, most of the project's use of Faker ships in the
-code it hands back to you.
+``keywords``. It is not a development-only dependency. As the next section
+explains, most of the project's use of Faker ships in the code it hands back to
+you.
 
 The idea underneath
 -----------------------------------------------------------------------------------------------------
@@ -271,10 +270,9 @@ row, returns the rows it has, and warns which columns are the problem.
 **Never for secrets.** Faker sits on a Mersenne Twister PRNG (see `The idea
 underneath`_), the same generator Python's own documentation calls
 "completely unsuitable for cryptographic purposes." A ``self.fake.uuid4()`` can
-look enough like a token that the temptation exists. It should never be used for
-one.
+resemble a token, but must never be used as one.
 
-Learn more resources
+Further reading
 -----------------------------------------------------------------------------------------------------
 
 Official documentation
@@ -308,4 +306,4 @@ Videos
 
 - `How to create fake data with Python and Faker | Aiven Developer Tips <https://www.youtube.com/watch?v=WxDA-t7UmPM>`_
   (Aiven): a short, focused walkthrough of installing Faker and generating
-  fake records, verified via YouTube's oEmbed API.
+  fake records.

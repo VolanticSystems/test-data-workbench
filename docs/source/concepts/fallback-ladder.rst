@@ -64,11 +64,9 @@ this.
 Degradation you can see
 =======================
 
-Graceful degradation has a failure mode of its own: if a fallback masks a bug in
-the step above it, the system keeps working while quietly doing the wrong thing.
-This is not hypothetical for this codebase. An earlier defect caused a whole
-level to be skipped; because the levels below caught every case, the output
-looked fine and the bug went unnoticed.
+Graceful degradation has a failure mode of its own: if a fallback masks a
+problem in the step above it, the system keeps working while quietly doing the
+wrong thing. A fallback that cannot be seen is a defect that cannot be found.
 
 So deploy reports what it could not do well. Under *Notes* it names columns
 whose type it has no specific support for, tables that refer to a table that was

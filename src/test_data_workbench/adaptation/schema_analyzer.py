@@ -1,4 +1,4 @@
-"""Database schema reverse-engineering for unknown production systems."""
+"""Reads and analyzes the schema of a database."""
 
 import asyncio
 import re

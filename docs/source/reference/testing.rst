@@ -23,7 +23,7 @@ for, so that is what ``tests/test_insertable.py`` tests. Each case creates real
 tables, runs ``tdw deploy``, runs the generated ``generate.py`` as a user would,
 and loads the resulting SQL into the same database with all constraints on.
 
-The cases are schema shapes that have caused trouble: junction tables with a
+The cases are schema shapes that are easy to get wrong: junction tables with a
 composite key, tables that refer to themselves, one-to-one relations, keys to a
 unique column, very short text columns, names with spaces, quotes and non-Latin
 characters, cycles, composite keys that share columns, unique indexes, and some
@@ -36,10 +36,8 @@ Execution-level testing of generated code
 The same idea applies to smaller tests: the generated code is tested by
 *running* it, not merely by compiling it.
 
-This distinction is not academic. An earlier version of the suite checked that
-generated generators parsed and compiled, and they did, while several of them
-raised ``NameError`` the moment they were actually executed. Compilation is not
-execution; syntactically valid code can still be wrong. The suite executes the
+The distinction matters. Code that parses and compiles can still fail the
+moment it runs, and a check that stops at compilation will not notice. The suite executes the
 code and asserts on the records it produces: correct count, correct shape,
 populated non-nullable columns, and identical output under a fixed seed.
 
@@ -55,8 +53,8 @@ the API, and that ``tdw validate`` runs nothing unless asked.
 Regressions are encoded, not just fixed
 =======================================
 
-Several tests exist because of specific bugs found the hard way. Each is kept so
-the same mistake cannot return quietly:
+Several tests exist because of specific defects found during development. Each
+is kept so that the same mistake cannot return unnoticed:
 
 - **Cycles** in dependency sorting: a cyclic foreign-key graph must end in a
   defined order, not loop forever, and a long chain must not exhaust the stack.

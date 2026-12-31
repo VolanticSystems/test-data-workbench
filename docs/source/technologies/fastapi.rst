@@ -8,14 +8,14 @@ Why FastAPI
 The engine, ``SchemaAnalyzer``, ``GeneratorFactory`` and ``RapidAdapter``, is
 reachable primarily through the ``tdw`` command registered in
 ``pyproject.toml`` under ``[project.scripts]``. FastAPI
-gives that same engine a second, optional way in: a teammate's script, a
-browser hitting ``/docs``, or a CI job can call ``POST /v4/schema/analyze`` or
+gives that same engine a second, optional way in: a script, a browser hitting
+``/docs``, or a CI job can call ``POST /v4/schema/analyze`` or
 ``POST /v4/deployment/rapid`` over HTTP without shelling out to the CLI.
 
 It was picked over hand-rolling a Starlette app, or reaching for a WSGI
 framework, because it turns work already being done for another reason,
 writing Pydantic request and response models (see :doc:`pydantic`), directly
-into two things for free: request validation, and an OpenAPI document that
+into two further benefits: request validation, and an OpenAPI document that
 ``/docs`` (Swagger UI) and ``/redoc`` (ReDoc) render without a separate
 schema-writing step. Nothing about the API layer needed to be described twice.
 
@@ -55,10 +55,10 @@ declare a parameter as ``Depends(some_callable)``, and FastAPI resolves and
 calls it per request, commonly used for shared database sessions,
 authentication, or pagination parameters. It is worth naming here because it
 is one of FastAPI's signature features, but it is also worth being precise
-that none of the five routers in this project use it. Grepping
-``src/test_data_workbench/api/`` for ``Depends`` turns up nothing; every
-handler here is self-contained, either calling straight into the core engine
-or building its response directly.
+that none of the five routers in this project use it. No module under
+``src/test_data_workbench/api/`` uses ``Depends``; every handler is
+self-contained, either calling straight into the core engine or building its
+response directly.
 
 The third idea is the **OpenAPI document as a generated contract rather than a
 hand-maintained one**. FastAPI walks every path operation, its declared
@@ -269,14 +269,14 @@ The API tests use Starlette's ``TestClient`` as a context manager:
        with TestClient(app, base_url="http://localhost") as c:
            yield c
 
-The ``with`` block is not decorative. Entering ``TestClient`` as a context
+The ``with`` block is required. Entering ``TestClient`` as a context
 manager is what triggers the app's ``lifespan`` startup. ``base_url`` is needed
 as well: the client otherwise addresses its requests to ``testserver``, which the
 host check refuses.
 
 ``tests/test_api.py`` covers the basics of each router, ``test_api_generation.py``
 the generated code and rows, and ``test_hostile_input.py`` the access limits,
-passwords, and malformed input. ``pyproject.toml``'s ``dev`` extra pins
+passwords, and malformed input. ``pyproject.toml``'s ``dev`` extra includes
 ``httpx2`` for the test client. The broader philosophy behind the test suite is
 described in :doc:`../reference/testing`.
 
@@ -313,8 +313,8 @@ of those would still stop the server from answering.
 deployments and the request count do not survive a restart, and are not shared
 if the API is run with more than one worker.
 
-Learn more resources
-----------------------
+Further reading
+---------------
 
 Official documentation
 ~~~~~~~~~~~~~~~~~~~~~~~~

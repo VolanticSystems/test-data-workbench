@@ -31,8 +31,7 @@ text comes out the other end. Jinja2's own documentation is explicit that it
 is a general text-templating engine, not an HTML-only one.
 
 What this project does with that general idea is code generation: a program
-that writes a program. That is a real, named tradeoff, not a free lunch. It
-buys exactly what :doc:`../concepts/design-principles` calls inspectability,
+that writes a program. That is a recognized tradeoff. It buys exactly what :doc:`../concepts/design-principles` calls inspectability,
 correctability, and ownership: the output is an ordinary ``.py`` file a
 person can read, fix, and keep, with no hidden runtime model standing behind
 it. It costs synchronization: a rendered generator reflects the schema at the
@@ -146,8 +145,8 @@ Getting this wrong does not just look untidy. A misplaced marker joins two
 statements on one line or puts one at the wrong depth, and the module no longer
 compiles.
 
-No autoescaping, and rightly so
-================================
+Autoescaping is off
+===================
 
 Nothing in this codebase turns on ``autoescape``, and Jinja2 leaves it off by
 default. That is correct here. Autoescaping replaces characters such as ``'`` and
@@ -210,8 +209,8 @@ Read a generated file first, then the template.
 advanced ones have a helper for foreign keys, ``_reference``, and leave it to you
 to use it.
 
-Learn more resources
-=====================
+Further reading
+===============
 
 **Official documentation**
 

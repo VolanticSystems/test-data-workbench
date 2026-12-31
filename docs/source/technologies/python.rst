@@ -10,7 +10,7 @@ Pydantic for the optional HTTP layer, PyYAML, Rich, lives in the
 same ecosystem. The project itself has no compiled extension, no second
 language, and no separate build toolchain; a contributor who can read
 one file can read all of them. This page covers the language features the
-codebase actually leans on, not a general Python pitch.
+codebase actually leans on, not Python in general.
 
 The idea underneath
 --------------------
@@ -88,8 +88,7 @@ built-in generic rather than ``typing.Dict``. Several ``cli`` modules
 annotations``, which postpones evaluation of every annotation in that file
 to a string; ``core`` and ``adaptation`` do not use that import. Neither
 choice changes what runs, since annotations are not evaluated for
-enforcement either way, but it means the CLI layer and the core layer do not
-share one typing style.
+enforcement either way; the difference is one of style only.
 
 No tool in this repository checks whether any of these annotations are
 actually true. ``.github/workflows/ci.yml`` runs three jobs, a pytest matrix
@@ -97,11 +96,11 @@ across Python 3.10 to 3.12 on Linux and Windows, a coverage run, and a
 Postgres integration test, and none of them invoke mypy, pyright, or any
 other static checker; there is no ``[tool.mypy]`` section in
 ``pyproject.toml`` either. That means two things follow directly. First, the
-annotations in ``core`` and ``adaptation`` are documentation and
-autodoc input, nothing more; they carry the same weight whether they are
-right or wrong, because nothing runs to tell the difference. Second, when a
-signature and its default disagree, nothing catches it. ``DefensiveGeneratorManager.register_generator``
-in ``core/defensive_manager.py`` is typed:
+annotations in ``core`` and ``adaptation`` are documentation and autodoc input,
+nothing more. Second, an inconsistency between a signature and its default is
+not detected automatically.
+``DefensiveGeneratorManager.register_generator`` in
+``core/defensive_manager.py`` is typed:
 
 .. code-block:: python
 
@@ -111,9 +110,9 @@ in ``core/defensive_manager.py`` is typed:
                          dependencies: List[str] = None) -> None:
 
 ``dependencies`` is annotated ``List[str]`` with a default of ``None``, a
-value no ``List[str]`` can ever hold. A type checker running in strict mode
-would reject this outright; none runs, so it ships. It works at runtime, because
-Python never looks at the annotation to begin with.
+value no ``List[str]`` can ever hold. A strict type checker would reject this;
+it has no effect at runtime, because Python never looks at the annotation to
+begin with.
 
 Dataclasses versus Pydantic
 ------------------------------
@@ -177,10 +176,11 @@ only means what it says, because ``constraints`` holds ``ConstraintType``
 members rather than the strings ``"primary_key"`` or ``"pk"`` that a
 careless caller could otherwise substitute.
 
-The same file does not apply this consistently. ``BusinessRule.rule_type``
+Some closed sets are plain strings. ``BusinessRule.rule_type``
 is a bare ``str`` with a comment naming its actual closed set,
 ``# "format", "range", "dependency", "pattern"``; ``Relationship.relationship_type``
-is the same, ``# "one_to_one", "one_to_many", "many_to_many"``; and
+is the same, ``# "many_to_one", "one_to_one", "one_to_many", "many_to_many"``;
+and
 ``PIIColumn.category`` is a ``str`` populated from the ten keys of
 ``PII_NAME_PATTERNS`` in ``adaptation/schema_analyzer.py``
 (``"email"``, ``"name"``, ``"phone"``, and so on). Every one of these is a
@@ -211,7 +211,7 @@ coroutine per discovered table and runs them together:
 
    tables = await asyncio.gather(*tasks)
 
-That looks concurrent and is not. The coroutines use a synchronous SQLAlchemy
+Despite the syntax, these do not run concurrently. The coroutines use a synchronous SQLAlchemy
 ``Engine``, and nothing inside them ever waits on something that lets go of the
 event loop. Each one runs from start to finish before the next begins. The
 Python documentation describes the consequence in the "Running Blocking Code"
@@ -309,8 +309,7 @@ things that ever read these annotations are ``sphinx.ext.autodoc``, for
 documentation, and Pydantic, at the one boundary described above. Everywhere
 else, "the code is type-hinted" describes intent and readability, not a
 verified property; ``register_generator``'s ``dependencies: List[str] = None``
-is a live example of an annotation and its own default disagreeing, in code
-that ships and runs correctly regardless.
+is one example of an annotation that does not match its default.
 
 Closed vocabularies are only sometimes closed. ``EntityType`` and
 ``ConstraintType`` are real ``Enum`` classes; ``BusinessRule.rule_type``,
@@ -327,9 +326,8 @@ equal force here, just without Pydantic sitting in front of it to catch
 anything.
 
 Several fields are typed ``Dict[str, Any]`` and stop there:
-``SchemaInfo.analysis_metadata``, ``GeneratorConfig.generation_rules``,
-``ScenarioConfig.constraints``, ``DemoScenario.demo_data``. The annotation
-confirms the outer container and says nothing about what is inside it; a
+``SchemaInfo.analysis_metadata``, ``GeneratorConfig.generation_rules`` and
+``ScenarioConfig.constraints``. The annotation confirms the outer container and says nothing about what is inside it; a
 reader has to go find where each one is populated to know its actual shape.
 
 Broad ``except Exception`` handlers are common in this project, because one
@@ -340,14 +338,14 @@ a generator that raises is listed with its message, and a failed connection
 becomes an error with an exit code. The exceptions are the row count and the
 pattern sampling, which are left out without a message when they fail.
 
-One method in ``core/defensive_manager.py`` does not do what its name promises.
-``DefensiveGeneratorManager._with_timeout`` takes a ``timeout_seconds``
+``_with_timeout`` in ``core/defensive_manager.py`` does not yet enforce a
+timeout. ``DefensiveGeneratorManager._with_timeout`` takes a ``timeout_seconds``
 parameter, but contains no timer, thread, or signal; it calls the function and
 waits. A hung generator would not be cut off after thirty seconds. The comments in
 the method say so, and nothing in the pipeline uses the class.
 
-Learn more resources
------------------------
+Further reading
+---------------
 
 **Official documentation**
 

@@ -73,6 +73,5 @@ Where the earlier work still lives
 
 The build history is preserved rather than hidden. The specification prompt that
 seeded the schema-adaptive rewrite is kept under ``docs/history/`` in the
-repository. The system was built
-with AI acceleration and human-owned architecture, and the record of that is
-part of the artifact.
+repository. The system was built with AI assistance under human-owned
+architecture, and the record of that is part of the project.

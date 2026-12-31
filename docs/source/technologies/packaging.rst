@@ -6,11 +6,10 @@ Why packaging and distribution
 ------------------------------------------------------------------------------
 
 ``tdw`` is meant to be run by people who never clone this repository. The
-``Documentation`` link in ``pyproject.toml`` and the install instructions in
-:doc:`../getting-started/installation` both point at a plain
+installation instructions in :doc:`../getting-started/installation` use a plain
 ``pip install test-data-workbench``, which means someone else's machine, with
-none of this project's source tree on it, has to end up with a working
-``tdw`` command on its ``PATH`` after running one line. That does not happen
+none of this project's source tree on it, has to end up with a working ``tdw``
+command on its ``PATH`` after running one line. That does not happen
 by accident. Something has to turn ``src/test_data_workbench`` plus
 ``pyproject.toml`` into an artifact PyPI can host, ``pip`` (or ``pipx``) can
 install unattended, and a single declared function,
@@ -21,8 +20,8 @@ workflow that builds and ships it.
 
 None of this is done by hand. ``.github/workflows/publish.yml`` builds the
 distribution, checks it, and uploads it to PyPI automatically whenever a
-GitHub Release is published (or on a manual trigger); nobody runs
-``twine upload`` from a laptop.
+GitHub Release is published (or on a manual trigger); no manual
+``twine upload`` is involved.
 
 The idea underneath
 ------------------------------------------------------------------------------
@@ -272,7 +271,7 @@ from an extra's name to a list of dependencies installed only when that
 extra is requested. ``postgres`` pulls in the PostgreSQL driver; SQLite,
 this project's zero-setup default (see :doc:`../getting-started/installation`),
 needs no driver at all, since ``sqlite3`` ships in the Python standard
-library. ``dev`` pins what the test suite needs beyond the runtime
+library. ``dev`` lists what the test suite needs beyond the runtime
 dependencies: ``pytest``, its ``asyncio_mode = "auto"`` companion
 ``pytest-asyncio`` (``[tool.pytest.ini_options]`` turns that mode on
 project-wide), plus one more entry discussed in Sharp edges and limits.
@@ -386,20 +385,18 @@ mapping or Hatchling's file-selection decisions the way an actual
 pass every job in this repository and surface only after a real user
 installs the published wheel.
 
-The ``dev`` extra's third entry deserves a note, because the name invites a
-double take. Starlette's ``TestClient``, which ``tests/test_api.py`` uses to
+The ``dev`` extra's third entry deserves a note, because its name resembles
+another package. Starlette's ``TestClient``, which ``tests/test_api.py`` uses to
 exercise the FastAPI app (see :doc:`fastapi`), is built on ``httpx``, and
-``pyproject.toml`` pins a distribution named ``httpx2``. That is a distinct
+``pyproject.toml`` lists a distribution named ``httpx2``. That is a distinct
 distribution rather than a version marker or an alias, but it is the
 successor line: ``httpx2`` is published from the Pydantic organisation at
 ``github.com/pydantic/httpx2`` and carries its own matching ``httpcore2``
-dependency. A name one character away from a very popular package is worth
-verifying rather than assuming, in either direction; this one checks out.
-The entry is unpinned, so every ``ci.yml`` job installing the ``dev`` extra
-takes whatever version currently resolves, which is the more ordinary
-observation to make about it.
+dependency. Its provenance has been verified. The entry is unpinned, so every
+``ci.yml`` job installing the ``dev`` extra takes whatever version currently
+resolves.
 
-Learn more resources
+Further reading
 ------------------------------------------------------------------------------
 
 **Official documentation**

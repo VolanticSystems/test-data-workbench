@@ -81,8 +81,7 @@ names made by that module.
 
 Tables are ordered by a topological sort of the foreign-key graph, so that a
 table's parents come before it. A cycle has no such order. The sort breaks it at
-a reference that may be null, if there is one, and ends instead of looping
-forever.
+a reference that may be null, if there is one, and always terminates.
 
 Constraint Check
 ----------------
