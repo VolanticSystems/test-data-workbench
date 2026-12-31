@@ -5,7 +5,7 @@ from pathlib import PurePath
 from fastapi import APIRouter
 
 from ..models import ContributionValidationRequest, ContributionValidationResponse
-from test_data_workbench.core.validators import TeamContributionValidator
+from test_data_workbench.core.validators import ContributionValidator
 
 router = APIRouter()
 
@@ -19,7 +19,7 @@ def validate_contribution(request: ContributionValidationRequest):
     expected structure and none of the blocked imports; it is not a security
     review.
     """
-    validator = TeamContributionValidator()
+    validator = ContributionValidator()
     if request.contribution_type == "generator":
         result = validator.generator_validator.validate_generator_code(
             request.content, PurePath(request.file_path).stem)

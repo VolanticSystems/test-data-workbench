@@ -10,7 +10,7 @@ from test_data_workbench.adaptation.constraint_check import check_constraints, r
 from test_data_workbench.adaptation.generator_factory import GeneratorFactory
 from test_data_workbench.core.identifiers import markdown_code, module_name, module_names
 from test_data_workbench.core.models import Column, ConstraintType, EntityType, ForeignKey, Relationship, SchemaInfo, Table
-from test_data_workbench.core.template_generator import TeamTemplateGenerator
+from test_data_workbench.core.template_generator import TemplateGenerator
 from test_data_workbench.core.values import kind_of, value_expression
 
 PK = [ConstraintType.PRIMARY_KEY]
@@ -203,12 +203,12 @@ class TestSupportingFiles:
     @pytest.mark.parametrize("level", ["beginner", "intermediate", "advanced"])
     def test_starting_templates_run(self, level, user_table):
         for table in (None, user_table):
-            rows = load(TeamTemplateGenerator().create_generator_template("user", table, level))(seed=1).generate(2500)
+            rows = load(TemplateGenerator().create_generator_template("user", table, level))(seed=1).generate(2500)
             assert len(rows) == 2500
             assert rows[2]["id"] == 3
 
     def test_readme_describes_structure_not_data(self, demo_schema):
         demo_schema.tables[0].row_count = 987654
-        readme = TeamTemplateGenerator().create_readme_template(demo_schema)
+        readme = TemplateGenerator().create_readme_template(demo_schema)
         assert "987654" not in readme
         assert "`orders`" in readme

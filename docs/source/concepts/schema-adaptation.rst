@@ -4,17 +4,17 @@ Schema Adaptation
 
 Schema adaptation is the step that makes the tool general: given a database it
 has never seen, it decides what each table represents and how its columns should
-be populated. This chapter describes how that inference works and, just as
-important, where it is fallible.
+be populated. This chapter describes how that inference works and where it is
+fallible.
 
 Reflection first
 ================
 
-Adaptation starts from facts, not guesses. Through SQLAlchemy's inspector the
-analyzer reads the concrete structure of the database: tables, columns, types
-with their length, precision and allowed values, primary keys, unique
-constraints and foreign keys. None of this is inferred; it is read directly from
-the schema. Everything the tool decides is built on top of this factual layer.
+Through SQLAlchemy's inspector the analyzer reads the structure of the
+database: tables, columns, types with their length, precision and allowed
+values, primary keys, unique constraints and foreign keys. None of this is
+inferred; it is read directly from the schema. Everything the tool decides is
+built on top of it.
 
 One database schema is read at a time: the default one, or the one named with
 ``--schema``. Partitions and SQLite virtual tables, with the tables behind them,
@@ -53,9 +53,9 @@ any other, and the default row count for its scenario.
 Relationships
 =============
 
-Foreign keys are facts from the schema, not guesses from column names. They
-decide the order of generation, so that referenced rows exist before the rows
-that refer to them, and they decide the values: a foreign key is filled from an
+Foreign keys are read from the schema and are never guessed from column names.
+They decide the order of generation, so that referenced rows exist before the
+rows that refer to them, and they decide the values: a foreign key is filled from an
 actual row of the parent table.
 
 - **Composite keys** take all their columns from the same parent row. Where two
@@ -93,7 +93,7 @@ influence the generated code.
 Known fidelity gaps
 ===================
 
-A few limits are worth stating so they are not mistaken for bugs:
+These are known limits, not bugs:
 
 - **Loosely typed columns with non-obvious names.** A column whose name signals
   a date or timestamp (``created_at``, ``*_date``) is generated as a date even

@@ -5,57 +5,46 @@ Jinja2
 Why Jinja2
 ==========
 
-Test Data Workbench's entire value proposition, laid out in
-:doc:`../concepts/design-principles`, is that it hands back readable, ownable
-Python source for each table, not rows and not a configuration DSL. Something
-has to turn a table's shape (its columns, types, keys, and relationships) into
-working Python text, correctly, for however many tables a connected database
-has. The class differs from table to table: some need bookkeeping for unique
-columns, some refer to parent rows, some to themselves. Building that out of
-manual string
-concatenation or nested f-strings would mean re-deriving loop and conditional
-logic in string form by hand, every time. A templating engine that already
-understands loops, conditionals, and variable substitution over text is the
-obvious fit, and Jinja2 is a mature, pure-Python, dependency-light choice for
-it (``pyproject.toml`` pins ``jinja2>=3.1.2``), consistent with the short
-dependency list described in :doc:`index`.
+As :doc:`../concepts/design-principles` describes, Test Data Workbench hands
+back readable Python source for each table, which you own. Something has to turn
+a table's columns, types, keys and relationships into working Python text, for
+however many tables a connected database has. The class differs from table to
+table: some need bookkeeping for unique columns, some refer to parent rows, some
+to themselves. Building that with string concatenation or nested f-strings would
+mean writing loop and conditional logic by hand. A templating engine already has
+loops, conditionals and variable substitution over text. Jinja2 is a mature,
+pure-Python choice with few dependencies (``pyproject.toml`` pins
+``jinja2>=3.1.2``), which fits the short dependency list described in
+:doc:`index`.
 
 The idea underneath
 ====================
 
-A template engine's job is to separate the fixed structure of an output
-document from the variable data poured into it at render time. That
-separation is usually described in a web context (a page skeleton plus the
-values for one request), but the underlying idea does not care what kind of
-text comes out the other end. Jinja2's own documentation is explicit that it
-is a general text-templating engine, not an HTML-only one.
+A template engine separates the fixed structure of an output document from the
+variable data inserted at render time. The usual example is a web page, a
+skeleton plus the values for one request, but the output can be any kind of
+text. Jinja2's own documentation describes it as a general text-templating
+engine.
 
-What this project does with that general idea is code generation: a program
-that writes a program. That is a recognized tradeoff. It buys exactly what :doc:`../concepts/design-principles` calls inspectability,
-correctability, and ownership: the output is an ordinary ``.py`` file a
-person can read, fix, and keep, with no hidden runtime model standing behind
-it. It costs synchronization: a rendered generator reflects the schema at the
-moment ``tdw deploy`` ran and nothing after. Add a column to the live
-database tomorrow and the generator file on disk does not know until someone
-reruns generation. ``deploy`` refuses to overwrite existing files, so that a
-rerun cannot destroy hand edits by accident; the usual way is to deploy into a new
-directory and compare. The generated artifact is a snapshot, not a live view.
+This project uses it for code generation: a program that writes a program. The
+benefit is what :doc:`../concepts/design-principles` calls inspectability,
+correctability, and ownership. The output is an ordinary ``.py`` file that a
+person can read, fix and keep, with no hidden runtime model behind it. The cost
+is synchronization. A rendered generator reflects the schema at the moment
+``tdw deploy`` ran. If you add a column to the live database later, the
+generator file does not change until someone reruns generation. ``deploy``
+refuses to overwrite existing files, so that a rerun cannot destroy hand edits
+by accident; the usual way is to deploy into a new directory and compare.
 
-The alternative worth naming is building the output from an AST module
-instead of text: constructing ``ast.FunctionDef`` and ``ast.Assign`` nodes
-programmatically and unparsing or compiling them. That approach can never
-produce syntactically invalid Python, because the tree is built from a typed
-grammar rather than assembled character by character. But the "template" in
-that world is Python code that builds Python objects; there is no separate,
-readable shape of the target class to glance at, only code you would have to
-run to see what it produces. String templating is a reasonable choice here
-specifically because the project's own stated bar is that the *template*, not
-only its output, stays close to ordinary readable Python. A Jinja2 template
-that is mostly literal Python text with a scattering of ``{{ }}`` and
-``{% %}`` tags is something a contributor can read top to bottom and
-recognize as "the class, with some blanks." An AST-builder version of the
-same generator would read as tree-construction code with no visual
-resemblance to the class it produces.
+The alternative is to build the output with Python's ``ast`` module:
+constructing ``ast.FunctionDef`` and ``ast.Assign`` nodes and unparsing or
+compiling them. That approach cannot produce syntactically invalid Python,
+because the tree is built from a typed grammar. But the "template" is then
+Python code that builds Python objects, and you have to run it to see what it
+produces. This project wants the *template*, as well as its output, to stay
+close to ordinary readable Python. A Jinja2 template that is mostly literal
+Python text with a few ``{{ }}`` and ``{% %}`` tags can be read top to bottom
+and recognized as "the class, with some blanks."
 
 How it fits this project
 =========================
@@ -69,7 +58,7 @@ generator by hand, which are one template with three levels.
 ``tdw deploy`` ties this to a real database and writes the rendered files to
 disk.
 
-Inline ``Template``, not a configured environment
+Inline ``Template`` objects
 ===================================================
 
 Neither module builds a Jinja2 ``Environment`` with a ``FileSystemLoader``
@@ -136,14 +125,13 @@ Whitespace control shapes the emitted Python
 
 In HTML, the whitespace ``{% if %}``/``{% endif %}`` tags leave behind is
 cosmetic: a browser collapses it. In generated Python, indentation is the
-block structure itself, so the same whitespace is load-bearing. The leading
+block structure, so the same whitespace changes the program. The leading
 ``{%-`` in the examples above removes the line break and indentation before the
 tag, so the tag's own line leaves nothing behind in the output, whether or not
 its block is rendered.
 
-Getting this wrong does not just look untidy. A misplaced marker joins two
-statements on one line or puts one at the wrong depth, and the module no longer
-compiles.
+A misplaced marker joins two statements on one line or puts one at the wrong
+depth, and the module no longer compiles.
 
 Autoescaping is off
 ===================
@@ -151,12 +139,9 @@ Autoescaping is off
 Nothing in this codebase turns on ``autoescape``, and Jinja2 leaves it off by
 default. That is correct here. Autoescaping replaces characters such as ``'`` and
 ``<`` with HTML entities, to stop a value from being interpreted as markup in a
-browser. In a Python file, ``&#39;`` is not an apostrophe but five literal
-characters. HTML escaping does not make code generation safer; it corrupts it,
-because the two formats have entirely different ideas of what needs protecting
-from what.
-
-Something else has to do the job, then, and that is the next section.
+browser. In a Python file, ``&#39;`` is five literal characters, so HTML escaping
+would corrupt the generated code. Python needs a different kind of escaping,
+described in the next section.
 
 Database names are untrusted input
 ===================================
@@ -169,10 +154,10 @@ the generator does.
 
 So no database name is pasted. A name reaches generated code in one of two ways:
 
-- **As a string literal made by** ``repr()``. The template receives the finished
+- As a string literal made by ``repr()``. The template receives the finished
   literal, quotes and escapes included, which is why it says
   ``{{ column.name }}`` and not ``'{{ column.name }}'``.
-- **As an identifier made by** ``core/identifiers.py``, for file, module and
+- As an identifier made by ``core/identifiers.py``, for file, module and
   class names. ``module_name`` keeps only ASCII letters, digits and underscores,
   and avoids Python keywords, the names that Windows reserves, and the names of
   modules that generated code imports or that come with Python, so that a table
@@ -193,19 +178,19 @@ of hostile names and checks that nothing in them runs.
 Sharp edges and limits
 =======================
 
-**Jinja2 does not know that it is writing Python.** ``.render()`` will hand back
-a broken module without complaint. ``create_generators_from_schema`` therefore
+Jinja2 does not know that it is writing Python. ``.render()`` will return a
+broken module without complaint. ``create_generators_from_schema`` therefore
 compiles every result, and replaces one that does not compile with a simplified
 generator, with a warning. After that the constraint check runs every generator
 once. Neither proves that the values are right, but a module that cannot run does
 not go unnoticed.
 
-**A template is harder to read than its output.** ``_GENERATOR`` combines
-several conditions, and nobody can see at a glance what a given table will get.
-Read a generated file first, then the template.
+A template is harder to read than its output. ``_GENERATOR`` combines several
+conditions, and nobody can see at a glance what a given table will get. Read a
+generated file first, then the template.
 
-**The starting points are deliberately plain.** The templates in
-``generators/templates/`` do not check for uniqueness. The intermediate and
+The starting points are plain. The templates in ``generators/templates/`` do not
+check for uniqueness. The intermediate and
 advanced ones have a helper for foreign keys, ``_reference``, and leave it to you
 to use it.
 
@@ -215,12 +200,12 @@ Further reading
 **Official documentation**
 
 - `Template Designer Documentation <https://jinja.palletsprojects.com/en/stable/templates/>`_: the full reference for whitespace control, variable and attribute access, and the conditional and loop syntax these templates use throughout.
-- `API <https://jinja.palletsprojects.com/en/stable/api/>`_: documents the ``Template`` and ``Environment`` classes, including the autoescape default this project relies on simply by never overriding it.
+- `API <https://jinja.palletsprojects.com/en/stable/api/>`_: documents the ``Template`` and ``Environment`` classes, including the autoescape default this project relies on by never overriding it.
 - `Sandbox <https://jinja.palletsprojects.com/en/stable/sandbox/>`_: describes ``SandboxedEnvironment``, the mechanism this project would need if it ever rendered a template written by someone other than the project itself.
 
 **Tutorials and blogs**
 
-- `C++ Code Generation with Python and Jinja2 <https://markvtechblog.wordpress.com/2024/04/28/code-generation-in-python-with-jinja2/>`_: a worked example of Jinja2 used to generate source code rather than HTML, the same non-web use this project makes of it.
+- `C++ Code Generation with Python and Jinja2 <https://markvtechblog.wordpress.com/2024/04/28/code-generation-in-python-with-jinja2/>`_: a worked example of Jinja2 used to generate source code, the same non-web use this project makes of it.
 
 **Videos**
 

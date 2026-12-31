@@ -4,8 +4,7 @@ Faker
 
 Faker supplies the values that have to look like something: names, email
 addresses, streets, text. Numbers, dates and choices come from Python's own
-``random`` module. Faker has two distinct roles in this project, described
-below.
+``random`` module.
 
 Why Faker
 -----------------------------------------------------------------------------------------------------
@@ -14,61 +13,53 @@ A schema-adaptive generator meets tables it has never seen and has to produce
 column values for them without a human writing per-field fixtures. Hand-rolled
 randomness (``random.randint``, ``random.choice`` over a short list) can fill a
 column with something type-valid, but it cannot produce a string that reads as
-a name, an email address, or a street. Faker exists to close exactly that gap:
-a library of typed data providers whose method names already line up with the
+a name, an email address, or a street. Faker fills that gap. It is a library
+of typed data providers whose method names already line up with the
 kinds of fields a real schema tends to have (``email``, ``name``, ``address``,
 ``phone_number``, and so on).
 
-``pyproject.toml`` pins ``faker>=20.1.0`` as a plain runtime dependency, listed
-alongside ``sqlalchemy`` and ``code-generation`` in the project's own
-``keywords``. It is not a development-only dependency. As the next section
-explains, most of the project's use of Faker ships in the code it hands back to
-you.
+``pyproject.toml`` requires ``faker>=20.1.0`` as a runtime dependency. It is not
+a development-only dependency, because most of the
+project's use of Faker ships in the code it hands back to you.
 
 The idea underneath
 -----------------------------------------------------------------------------------------------------
 
-Faker does not invent anything from entropy. Every ``Faker()`` instance holds
+Faker draws its values from a pseudo-random generator. Every ``Faker()``
+instance holds
 a ``random.Random`` object internally and calls it to pick which template,
 which name, which number to return, per Faker's own description of the
-``Faker`` class. Python's ``random`` module, in turn, is explicit that it is a
-*pseudo-random* number generator: deterministic, not truly random. Its
-documentation names the algorithm directly: "Python uses the Mersenne Twister
-as the core generator," and warns plainly that this makes it "completely
-unsuitable for cryptographic purposes." A dedicated warning box in the same
-page tells readers who need real security to reach for the ``secrets`` module
-instead.
+``Faker`` class. Python's ``random`` module, in turn, is a *pseudo-random*
+number generator and therefore deterministic. Its documentation names the
+algorithm: "Python uses the Mersenne Twister as the core generator," and warns
+that this makes it "completely unsuitable for cryptographic purposes." A
+warning box on the same page tells readers who need security to use the
+``secrets`` module instead.
 
-That distinction matters more for test fixtures than it first looks. Because
-the sequence is deterministic given a starting state, seeding the generator
-fixes that starting state, and every subsequent call becomes reproducible: two
-runs with the same seed and the same version of Faker produce the same
-output. That is precisely what a test suite needs. A fixture that changes
-between runs turns a reproducible failure into a flaky one; a fixture that
-reproduces means a CI failure can be recreated exactly on a developer's own
-machine by passing the same seed. "Random" here means "replayable," not
-"unpredictable," and that is a feature, not a limitation.
+Determinism is useful for test fixtures. Seeding the generator fixes its
+starting state, so two runs with the same seed and the same version of Faker
+produce the same output. A fixture that changes between runs turns a
+reproducible failure into a flaky one. With a fixed seed, a CI failure can be
+recreated on a developer's own machine by passing the same seed.
 
 The same determinism is also the reason Faker (and the ``random`` module it
 sits on) must never generate anything security-sensitive: a token, a password,
 an API key. If the seed or internal state is ever knowable or guessable, every
-value the generator has produced or will produce is knowable too. Faker is a
-plausibility engine, not an entropy source.
+value the generator has produced or will produce is knowable too.
 
 Underneath the ``Faker`` object, data is organized into **providers**: classes
 that each own one topical slice of fake data (people, addresses, the internet,
 lorem text) and the methods that generate it. Locale-specific data lives
 underneath the same provider interface, so a locale-aware provider can back
 the same method name, ``address()`` for instance, with a different underlying
-data table per locale, without the calling code changing at all. This
-project's use of that architecture, or rather its non-use of the locale half of
-it, is covered in `Locale: none configured`_ below.
+data table per locale, without the calling code changing. This project does
+not use the locale support; see `Locale: none configured`_ below.
 
 How it fits this project
 -----------------------------------------------------------------------------------------------------
 
-Faker plays two distinct roles here, and only one of them is Faker being
-called by this project's own code. ``src/test_data_workbench/cli/demo.py``
+Faker has two roles here, and this project's own code calls it in only one of
+them. ``src/test_data_workbench/cli/demo.py``
 instantiates a ``Faker()`` and calls it directly to fill the bundled SQLite
 demo database. Everywhere else, this project does not call Faker to produce a
 value. ``core/values.py`` decides which call a column needs and returns it as
@@ -77,9 +68,8 @@ source text, and ``adaptation/generator_factory.py`` and
 templates (see :doc:`jinja2`). The generator classes that result, and that
 ``tdw deploy`` writes to disk, contain their own ``from faker import Faker``
 and their own calls into it. Faker is a runtime dependency of the code you
-receive, as the design decision described in
-:doc:`../concepts/design-principles` ("generated code is the product") would
-predict.
+receive. This follows the principle described in
+:doc:`../concepts/design-principles` that generated code is the product.
 
 Two call sites
 -----------------------------------------------------------------------------------------------------
@@ -113,7 +103,7 @@ give a different database next year.
 Called from the code it writes
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The role that matters is the opposite direction. This is the start of a
+The other role is in the code the tool writes. This is the start of a
 generated module, as ``tdw deploy`` writes it for the demo's ``users`` table:
 
 .. code-block:: python
@@ -141,7 +131,7 @@ Choosing the call: type first, then name
 -----------------------------------------------------------------------------------------------------
 
 ``value_expression`` in ``core/values.py`` picks the expression for a column.
-**The declared type decides which kinds of value are valid.** Only a text column
+The declared type decides which kinds of value are valid. Only a text column
 can get an email address; an integer column gets an integer, whatever it is
 called. Numbers, dates and booleans do not need Faker at all:
 
@@ -154,7 +144,7 @@ called. Numbers, dates and booleans do not need Faker at all:
    "interval": _fixed("f'{self.rng.randint(1, 72)} hours'"),
    "uuid": _fixed("self.fake.uuid4()"),
 
-**The column's name decides what is plausible within the type.** For text, the
+The column's name decides what is plausible within the type. For text, the
 name is split into words, so that ``emailAddress`` and ``email_address`` are
 read the same way, and the words are looked up in turn:
 
@@ -251,23 +241,22 @@ by the locale, since they are generated from a fixed pattern.
 Sharp edges and limits
 -----------------------------------------------------------------------------------------------------
 
-**Plausible is not real.** Every value is shaped like real data and is not real
-data. Nothing generated by this project, or by Faker generally, should be fed
+Every value is shaped like real data but is not real data. Nothing generated by this project, or by Faker generally, should be fed
 into anything that validates real-world identity, address, or payment data. The
-reverse also holds: ``self.fake.email()`` uses the reserved ``example`` domains,
+addresses from ``self.fake.email()`` use the reserved ``example`` domains,
 and the short addresses made for columns under 40 characters end in ``@a.test``,
 a domain reserved for testing. A column under 8 characters gets plain letters.
 
-**The same seed needs the same Faker.** Its word lists change between releases.
+The same seed needs the same version of Faker. Its word lists change between releases.
 Pin the version of Faker where you depend on exact values.
 
-**Unique values can run out.** A unique column of a type with few values cannot
+Unique values can run out. A unique column of a type with few values cannot
 fill many rows. The scenarios are capped accordingly, and a unique column whose
 name would mean a short list of choices gets free text instead. Asked for more
 rows than there are values, the generator gives up after 1,000 attempts at one
 row, returns the rows it has, and warns which columns are the problem.
 
-**Never for secrets.** Faker sits on a Mersenne Twister PRNG (see `The idea
+Faker must not be used for secrets. It is built on a Mersenne Twister PRNG (see `The idea
 underneath`_), the same generator Python's own documentation calls
 "completely unsuitable for cryptographic purposes." A ``self.fake.uuid4()`` can
 resemble a token, but must never be used as one.

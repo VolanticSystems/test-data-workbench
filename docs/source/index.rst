@@ -43,33 +43,32 @@ Where to go from here
 
 Every page stands on its own, so start wherever your question is.
 
-**Deciding whether this is the right tool.** :doc:`introduction/the-problem`
-explains why test data is harder than it looks and how the usual approaches
-fail. :doc:`introduction/the-approach` explains what this tool does instead and
-why it emits code rather than rows. :doc:`introduction/scope` sets the
-boundary: who it is for, when it is the wrong choice, and what it will never do.
+To decide whether this is the right tool, read :doc:`introduction/the-problem`
+for why test data is harder than it looks and how the usual approaches fail,
+:doc:`introduction/the-approach` for what this tool does and why it emits code,
+and :doc:`introduction/scope` for who it is for, when it is the wrong choice,
+and what it does not do.
 
-**Getting it running.** :doc:`getting-started/installation` and
+To get it running, see :doc:`getting-started/installation` and
 :doc:`getting-started/quickstart`.
 
-**Understanding how it works.** :doc:`concepts/architecture` follows the
-pipeline end to end. :doc:`concepts/schema-adaptation` covers how an unknown
-schema is classified, :doc:`concepts/fallback-ladder` covers how a value is
-chosen when a name or type says little, and :doc:`concepts/privacy` covers the
-data-access guarantees and their limits.
+To understand how it works, start with :doc:`concepts/architecture`, which
+follows the pipeline end to end. :doc:`concepts/schema-adaptation` covers how an
+unknown schema is classified, :doc:`concepts/fallback-ladder` covers how a value
+is chosen when a name or type says little, and :doc:`concepts/privacy` covers
+the data-access guarantees and their limits.
 
-**Looking up a specific technology.** :doc:`technologies/index` is a menu of
-the whole stack, one page each, covering what the library does here, the idea
-underneath it, the sharp edges, and verified links for going deeper.
+To look up a specific technology, see :doc:`technologies/index`. It lists the
+whole stack, one page each, with what the library does here, the idea
+underneath it, its pitfalls, and verified links for further reading.
 
-**Command and API details.** :doc:`reference/cli`, :doc:`reference/api`, and
-:doc:`reference/testing`.
+For command and API details, see :doc:`reference/cli`, :doc:`reference/api`,
+and :doc:`reference/testing`.
 
 .. note::
 
-   These docs describe the system as it actually behaves. Where a capability
-   is deliberately out of scope, or an implementation has a limit worth
-   knowing, the relevant page says so rather than leaving it to be discovered.
+   These docs describe how the system behaves. Where a capability is out of
+   scope, or the implementation has a limit, the relevant page says so.
 
 .. toctree::
    :maxdepth: 2

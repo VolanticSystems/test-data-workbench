@@ -15,7 +15,7 @@ from rich.table import Table
 
 from test_data_workbench.core.identifiers import printable
 from test_data_workbench.core.models import ValidationResult
-from test_data_workbench.core.validators import TeamContributionValidator, is_scenario_file
+from test_data_workbench.core.validators import ContributionValidator, is_scenario_file
 
 console = Console()
 
@@ -71,7 +71,7 @@ def _run(args: argparse.Namespace) -> int:
         console.print(f"[yellow]No generators or scenarios found in {escape(str(target))}[/yellow]")
         return 1
 
-    validator = TeamContributionValidator()
+    validator = ContributionValidator()
     results = [(path, validator.validate_full_contribution(path, run=args.run)) for path in files]
     passed = all(result.valid and not (args.strict and result.warnings) for _, result in results)
 

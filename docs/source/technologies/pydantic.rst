@@ -5,23 +5,21 @@ Pydantic
 Test Data Workbench's primary interface is the ``tdw`` command line tool; the
 FastAPI layer described in :doc:`fastapi` is an optional second interface
 that lets other programs and users run the same schema-analysis and generation
-operations over HTTP. The moment an operation is reachable over HTTP, its
-input is no longer something the program controls: a JSON body can be
-missing fields, hold the wrong type, or simply be malformed. Pydantic is the
-library that turns that untrusted JSON into a checked Python object, or a
-clear rejection, before any of the project's own code runs against it.
+operations over HTTP. Over HTTP, the program does not control its input: a JSON
+body can be missing fields, hold the wrong type or be malformed. Pydantic turns
+that untrusted JSON into a checked Python object, or rejects it, before the
+project's own code runs against it.
 
-``pyproject.toml`` pins ``pydantic>=2.5.0``, and it is a narrow dependency
-here. Only one file in this codebase imports it:
-``src/test_data_workbench/api/models.py``. Pydantic's job is confined to
-describing what a request into, and a response out of, the FastAPI app looks
-like; it is not a general-purpose data layer for the project.
+``pyproject.toml`` pins ``pydantic>=2.5.0``. Only one file in this codebase
+imports it: ``src/test_data_workbench/api/models.py``. Pydantic describes the
+requests and responses of the FastAPI app and is not used as a general data layer
+for the project.
 
 The idea underneath
 --------------------
 
-The concept behind Pydantic has a name: parse, don't validate, from Alexis
-King's 2019 essay of the same title. A validator looks at a value and
+The concept behind Pydantic is "parse, don't validate", from Alexis King's 2019
+essay of that title. A validator looks at a value and
 answers a yes/no question, "is this shaped correctly", then hands the caller
 back the exact same loosely typed value it was given. A parser looks at the
 same value and returns something new and more specific, or explains why it
@@ -36,17 +34,14 @@ That is the shape of a Pydantic ``BaseModel``. Constructing a
 endpoint function can use without another type check, or raises a
 ``ValidationError`` before the endpoint body runs at all; nothing downstream
 has to ask whether ``request.connection.connection_string`` is really a
-string again.
+string.
 
-There is a second, more mechanical idea worth naming alongside it. Python
-type hints (``str``, ``Optional[int]``, and the rest) are, by design, not
-enforced by the interpreter. PEP 484, which introduced them, is explicit that
-they exist for static analysis: a tool such as mypy reads the annotations and
-reasons about the program before it runs, while the interpreter itself
-ignores them completely at runtime. A function annotated
-``def f(x: int)`` will run ``f("not an int")`` without complaint; nothing in
-the language stops it. Pydantic's contribution is closing exactly that gap
-for the boundary it owns: it reads the same annotations a type checker would,
+The second idea is more mechanical. The interpreter does not enforce Python type
+hints (``str``, ``Optional[int]``, and the rest). PEP 484, which introduced them,
+says they exist for static analysis: a tool such as mypy reads the annotations and
+reasons about the program before it runs, while the interpreter ignores them at
+runtime. A function annotated ``def f(x: int)`` will run ``f("not an int")``
+without complaint. Pydantic closes that gap for the boundary it covers: it reads the same annotations a type checker would,
 but enforces them the moment a model is constructed, coercing what it safely
 can and raising a structured error for the rest. A static checker's
 guarantee is about the code as written, and only holds if every caller was
@@ -66,7 +61,7 @@ How it fits this project
 subclass per request or response shape the FastAPI app accepts or returns:
 ``DatabaseConnection``, ``SchemaAnalysisRequest``/``SchemaAnalysisResponse``,
 ``GeneratorCreationRequest``/``GeneratorCreationResponse``,
-``TeamTemplate``/``TeamTemplatesResponse``,
+``StarterTemplate``/``TemplatesResponse``,
 ``DataGenerationRequest``/``DataGenerationResponse``,
 ``ContributionValidationRequest``/``ContributionValidationResponse``,
 ``HealthCheckResponse``, and
@@ -75,7 +70,7 @@ subclass per request or response shape the FastAPI app accepts or returns:
 The rest of the system, ``core`` and ``adaptation``, is built on plain
 ``@dataclass`` types instead (``EntityType`` and ``ConstraintType`` are plain
 ``Enum`` classes); see :doc:`python` for that side of the split. Pydantic
-sits at exactly one seam: a request arrives as a ``BaseModel``, an endpoint
+sits at one seam: a request arrives as a ``BaseModel``, an endpoint
 function calls into dataclass-based core code, and the result is packaged
 back into a ``BaseModel`` on the way out. The ``tdw`` CLI, the project's
 primary interface, never crosses that seam.
@@ -84,7 +79,7 @@ Model definitions and field types
 ----------------------------------
 
 Every model in ``api/models.py`` is a ``BaseModel`` subclass and uses the
-same ``typing`` module spellings the rest of the codebase favors (see
+same ``typing`` module spellings as the rest of the codebase (see
 :doc:`python`): ``Optional[int]``, ``Dict[str, Any]``, ``List[str]``, and so
 on, rather than the newer ``|`` union syntax. ``SchemaAnalysisRequest`` shows
 the common pattern, including composing one model inside another:
@@ -98,10 +93,9 @@ the common pattern, including composing one model inside another:
        database_schema: Optional[str] = Field(None, description="A database schema other than the default one")
 
 A field without a default, or with ``Field(...)``, is required; a concrete
-default, as on ``metadata_only`` and ``database_schema``, makes it optional. The
-``description`` on each field is not decoration: it is what
-populates the parameter descriptions FastAPI writes into the generated
-OpenAPI schema, and therefore what a reader sees in ``/docs``. Response
+default, as on ``metadata_only`` and ``database_schema``, makes it optional.
+FastAPI copies the ``description`` on each field into the generated OpenAPI
+schema, so a reader sees it in ``/docs``. Response
 models mostly skip ``Field()`` and rely on bare annotations
 (``success: bool``, ``tables_found: int``), since a response is constructed
 by the project's own code rather than parsed from an untrusted request; there
@@ -142,8 +136,7 @@ A request model then adds its own example:
 Because FastAPI builds its OpenAPI document straight from these models, that
 example shows up directly in the ``/docs`` Swagger UI without any separate
 documentation-writing step. It lives in the same file, next to the field
-definitions it illustrates, so a change to the shape and a change to its
-example are one edit rather than two that can drift apart.
+definitions it illustrates, so you can change both in one edit.
 
 A secret that does not print itself
 -------------------------------------
@@ -174,7 +167,7 @@ path on another machine, because opening one would make the server log in there:
 Aliasing around a name collision
 ----------------------------------
 
-``DataGenerationRequest`` has one field worth reading closely:
+``DataGenerationRequest`` has one field with an alias:
 
 .. code-block:: python
 
@@ -191,21 +184,20 @@ Aliasing around a name collision
        validate_output: bool = Field(True, description="Validate generated data", alias="validate")
 
 The Python attribute is ``validate_output``; the wire field, what a client
-actually sends and what appears in the OpenAPI schema, is ``validate``, via
+sends and what appears in the OpenAPI schema, is ``validate``, via
 ``alias="validate"``. ``validate`` reads naturally from an API consumer's
 side, but the bare word is already overloaded inside this codebase:
 ``src/test_data_workbench/core/validators.py`` defines ``SchemaValidator``,
-``GeneratorValidator``, and ``TeamContributionValidator``, all built around a
+``GeneratorValidator``, and ``ContributionValidator``, all built around a
 shared ``ValidationResult`` dataclass (see :doc:`python`). The flag itself
 turns on ``check_constraints`` from ``adaptation/constraint_check.py``. Naming
 the Pydantic attribute ``validate_output`` instead of ``validate`` keeps that
 boolean distinct from the validator classes. ``populate_by_name=True``
 is what still allows the model to be built from Python code using the
-attribute name ``validate_output`` directly, rather than only accepting the
-alias; without it, only ``validate=`` would work as a constructor keyword.
-This is v2 vocabulary throughout: the v1 equivalent of ``populate_by_name``
-was named ``allow_population_by_field_name``, one of several renames a
-reader coming from older Pydantic material will run into.
+attribute name ``validate_output``; without it, only ``validate=`` would work as
+a constructor keyword. ``populate_by_name`` is the v2 name. The v1 equivalent was
+``allow_population_by_field_name``, one of several renames a reader coming from
+older Pydantic material will run into.
 
 How FastAPI turns these models into the OpenAPI schema
 ---------------------------------------------------------
@@ -232,7 +224,7 @@ plain ``dict`` literal with no ``response_model=`` argument at all. The root
 endpoint in ``api/main.py`` goes partway there, declaring
 ``response_model=dict``, which documents "a JSON object" and nothing more
 specific. For all of these routes, ``/docs`` has no concrete response schema
-to show, and nothing validates the shape of what actually goes out.
+to show, and nothing validates the shape of what goes out.
 
 Validation error responses
 ----------------------------
@@ -269,8 +261,7 @@ in it, so ``api/main.py`` registers its own handler:
 
 A ``422`` of this kind is a different failure from the ``success: false``
 responses described in :doc:`fastapi`: it happens before an endpoint function's
-body runs at all, because the request never became a valid model in the first
-place. Some endpoints also answer ``422`` themselves, with a plain sentence in
+body runs, because the request never became a valid model. Some endpoints also answer ``422`` themselves, with a plain sentence in
 ``detail``, for a request that is well-formed but asks for something that does
 not exist, such as an unknown table.
 
@@ -304,9 +295,9 @@ to return:
        analysis_metadata=schema.analysis_metadata,
    )
 
-Keeping that boundary sharp means Pydantic's validation and JSON-schema
-machinery is paid for exactly once, at the edge, rather than threaded
-through the analyzer and generator code that does the actual work.
+With this boundary, the cost of Pydantic's validation and JSON-schema machinery
+is paid once, at the edge, and the analyzer and generator code do not depend on
+it.
 
 Sharp edges and limits
 ------------------------
@@ -315,19 +306,17 @@ The CLI does not go through Pydantic at all. ``tdw analyze``
 (``cli/analyze.py``) imports ``SchemaInfo`` directly from ``core.models`` and
 calls ``SchemaAnalyzer`` itself; it never builds, and never needs, a
 ``SchemaAnalysisRequest`` or ``SchemaAnalysisResponse``. Since the CLI is the
-project's primary interface, the runtime-enforcement guarantee this page
-describes covers only the optional HTTP path; most uses of this tool never
-touch it.
+project's primary interface, Pydantic's runtime enforcement covers only the
+optional HTTP path; most uses of this tool never touch it.
 
 The dataclasses on the other side of that boundary carry no equivalent
 guarantee of their own. A ``dataclass``'s generated ``__init__`` does not
 check its annotations at construction; the same erasure of type hints at
 runtime that motivates Pydantic in the first place applies just as much to a
 plain dataclass. ``Column(name=123, data_type=None)`` constructs without
-complaint. That split is a deliberate, documented tradeoff (see
-:doc:`python`), not an oversight, but it does mean "Pydantic validates the
-data" is true of exactly one file in this codebase, not of the system as a
-whole.
+complaint. That split is a documented tradeoff (see :doc:`python`). It means
+"Pydantic validates the data" is true of one file in this codebase, and not of
+the system as a whole.
 
 Closed sets of values are declared with ``Literal[...]``:
 ``GeneratorCreationRequest.skill_level``, ``DataGenerationRequest.format`` and
@@ -336,22 +325,22 @@ Closed sets of values are declared with ``Literal[...]``:
 that the endpoint itself checks against the scenarios it has.
 
 Unknown fields in a request are refused with a ``422``. Pydantic's default is to
-ignore them, which would let ``"metadata_olny": true`` pass silently and read the
-data the caller meant to protect. ``RequestModel`` turns that off.
+ignore them, which would let ``"metadata_olny": true`` pass without an error and
+read the data the caller meant to protect. ``RequestModel`` turns that off.
 
 A handful of fields are typed ``Dict[str, Any]``:
 ``SchemaAnalysisResponse.analysis_metadata``, ``HealthCheckResponse.system_info``,
 ``DataGenerationResponse.data``. Pydantic confirms the outer shape and
 stops there; nothing checks what is inside. That is a reasonable choice for
-genuinely free-form metadata, but it also means the OpenAPI schema cannot
-describe those fields' actual contents.
+free-form metadata, but it also means the OpenAPI schema cannot
+describe the contents of those fields.
 
 Numbers and texts that cost something are bounded: ``timeout`` is 1 to 300
 seconds, row counts in ``entities`` are at least 1, and submitted code is at most
 200,000 characters. ``RapidDeploymentRequest.target_time`` is not, so a target of
 ``0`` validates. It is only a reporting threshold.
 
-Finally, as covered above, several path operations return a bare ``dict``
+As covered above, several path operations return a bare ``dict``
 with no ``response_model`` at all. For those routes none of Pydantic's
 guarantees, request or response, apply; they are ordinary FastAPI JSON
 responses that happen to sit next to Pydantic-backed ones in the same file.

@@ -5,7 +5,7 @@ import tempfile
 from pathlib import Path
 
 from test_data_workbench.core.validators import (
-    SchemaValidator, GeneratorValidator, TeamContributionValidator, QualityGate,
+    SchemaValidator, GeneratorValidator, ContributionValidator, QualityGate,
 )
 from test_data_workbench.core.models import (
     SchemaInfo, Table, Column, EntityType, ConstraintType,
@@ -248,13 +248,13 @@ class DataGenerator:
 
 
 # ---------------------------------------------------------------------------
-# TeamContributionValidator
+# ContributionValidator
 # ---------------------------------------------------------------------------
 
-class TestTeamContributionValidator:
+class TestContributionValidator:
 
     def test_validate_python_file(self, demo_schema):
-        validator = TeamContributionValidator(demo_schema)
+        validator = ContributionValidator(demo_schema)
         code = '''
 from faker import Faker
 class UserGenerator:
@@ -273,7 +273,7 @@ class UserGenerator:
         assert result.valid is True
 
     def test_validate_yaml_file(self, demo_schema):
-        validator = TeamContributionValidator(demo_schema)
+        validator = ContributionValidator(demo_schema)
         yaml_content = '''
 name: "test_scenario"
 description: "A test"
@@ -289,7 +289,7 @@ entities:
         assert result.valid is True
 
     def test_validate_yaml_missing_entities(self, demo_schema):
-        validator = TeamContributionValidator(demo_schema)
+        validator = ContributionValidator(demo_schema)
         yaml_content = '''
 name: "bad"
 description: "missing entities section"
@@ -303,7 +303,7 @@ description: "missing entities section"
         assert any("entities" in e.lower() for e in result.errors)
 
     def test_validate_yaml_negative_count(self, demo_schema):
-        validator = TeamContributionValidator(demo_schema)
+        validator = ContributionValidator(demo_schema)
         yaml_content = '''
 name: "neg"
 entities:
@@ -317,7 +317,7 @@ entities:
         assert result.valid is False
 
     def test_validate_yaml_very_large_count_warning(self, demo_schema):
-        validator = TeamContributionValidator(demo_schema)
+        validator = ContributionValidator(demo_schema)
         yaml_content = '''
 name: "big"
 entities:
@@ -332,7 +332,7 @@ entities:
         assert any("large count" in w.lower() for w in result.warnings)
 
     def test_validate_unsupported_filetype(self, demo_schema):
-        validator = TeamContributionValidator(demo_schema)
+        validator = ContributionValidator(demo_schema)
         with tempfile.NamedTemporaryFile(mode="w", suffix=".txt", delete=False) as f:
             f.write("hello")
             f.flush()
@@ -342,13 +342,13 @@ entities:
         assert any("Unsupported file type" in e for e in result.errors)
 
     def test_validate_nonexistent_file(self, demo_schema):
-        validator = TeamContributionValidator(demo_schema)
+        validator = ContributionValidator(demo_schema)
         result = validator.validate_full_contribution(Path("/nonexistent/file.py"))
         assert result.valid is False
         assert any("Could not read" in e for e in result.errors)
 
     def test_validate_without_schema(self):
-        validator = TeamContributionValidator()
+        validator = ContributionValidator()
         code = '''
 class DataGenerator:
     """Generator."""
@@ -366,7 +366,7 @@ class DataGenerator:
         assert isinstance(result, ValidationResult)
 
     def test_validate_invalid_yaml_syntax(self, demo_schema):
-        validator = TeamContributionValidator(demo_schema)
+        validator = ContributionValidator(demo_schema)
         yaml_content = "{{bad yaml: [["
         with tempfile.NamedTemporaryFile(mode="w", suffix=".yaml", delete=False) as f:
             f.write(yaml_content)

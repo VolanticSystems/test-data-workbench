@@ -63,5 +63,5 @@ Verify
    tdw demo --seed 42
 
 The ``demo`` command builds a small SQLite database in ``tdw-demo/`` and runs
-the full analyze-and-deploy flow against it, which confirms the install end to
+the full analyze-and-deploy flow against it. This confirms the install end to
 end. To run it again in the same place, add ``--force``.

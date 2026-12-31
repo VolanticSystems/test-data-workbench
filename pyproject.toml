@@ -54,7 +54,7 @@ dev = [
 ]
 
 [tool.hatch.build.targets.sdist]
-include = ["/src", "/tests", "/docs", "/README.md", "/LICENSE", "/NOTICE"]
+include = ["/src", "/tests", "/docs", "/README.md", "/CHANGELOG.md", "/LICENSE", "/NOTICE"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/test_data_workbench"]

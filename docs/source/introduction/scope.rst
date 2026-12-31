@@ -2,15 +2,14 @@
 Scope and boundaries
 ====================
 
-A tool is easier to trust when it says plainly what it does not do. This page
-sets out where Test Data Workbench fits and where it does not.
+This page sets out where Test Data Workbench fits and where it does not.
 
 Who it is for
 =============
 
 The intended user has a database they did not design, or designed long enough
 ago that they no longer hold it in their head, and needs plausible data in it
-to work against. In practice that covers:
+to work against. That covers:
 
 - A developer joining an existing project who needs a populated local database
   before anything else makes sense.
@@ -30,36 +29,32 @@ classification, and code generation; twenty lines of setup will do.
 It is also the wrong choice when the requirement is *statistical* fidelity:
 data whose distributions, correlations, and edge-case frequencies match a real
 production dataset closely enough to support analytics work or model training.
-This tool produces structurally valid, plausible data. That is a different
-guarantee, and the distinction matters if the tests being written are about
-data science rather than software behaviour.
+This tool produces structurally valid, plausible data. If the tests being
+written are about data science, that is not enough.
 
 What it is not
 ==============
 
-**Not statistical or machine-learning synthesis.** It does not learn the
+It is not statistical or machine-learning synthesis. It does not learn the
 distributions of an existing dataset and reproduce them. Values are plausible
-for their column, not fitted to your data.
+for their column and are not fitted to your data.
 
-**Not an anonymiser or masking tool.** It never takes production data and
-makes it safe. It generates from structure instead, which is a different
-answer to the same underlying worry. If you have a legal obligation to work
-with masked production data specifically, this does not discharge it.
+It is not an anonymiser or masking tool. It never takes production data and
+makes it safe. It generates from structure. If you have a legal obligation to
+work with masked production data, this tool does not meet that obligation.
 
-**Not an ETL pipeline.** It does not move, transform, or migrate data between
+It is not an ETL pipeline. It does not move, transform, or migrate data between
 systems.
 
-Those are separate products with separate risk profiles. Keeping this scope
-narrow is the reason the claims that remain are dependable.
+Those are separate products with separate risk profiles.
 
-Known limits worth stating
-==========================
+Known limits
+============
 
 Reading meaning from names is heuristic. A column whose name conveys nothing
 useful gets a plain value of its declared type, so an unconventional naming
-scheme gives less realistic data. This is why the output is editable source code
-rather than an opaque service: correcting a wrong guess is meant to be a
-one-line edit.
+scheme gives less realistic data. This is why the output is editable source
+code. Correcting a wrong guess is meant to be a one-line edit.
 
 ``CHECK`` constraints are not taken into account. Deploy says which tables have
 them. The same is true of exclusion constraints, partition bounds, rules on

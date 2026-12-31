@@ -2,12 +2,11 @@
 How these docs are built
 ========================
 
-This documentation is built as engineering, with the same rigor as the code it
-describes. This page explains how, because how a system is documented is itself
-a signal of how it is built.
+This documentation is built and checked in the same way as the code it
+describes.
 
-Documentation held to a passing bar
-===================================
+The build must pass
+===================
 
 The site is built with `Sphinx <https://www.sphinx-doc.org/>`_ and the
 `Sphinx Book Theme <https://sphinx-book-theme.readthedocs.io/>`_, from
@@ -21,54 +20,44 @@ The build runs with warnings treated as errors:
 
    sphinx-build -b html -W --keep-going docs/source docs/_build/html
 
-The ``-W`` flag is the point. A broken cross-reference, a malformed heading, or
-a link to a page that no longer exists does not produce a quiet warning that
-rots over time; it fails the build, exactly like a failing test. The
-documentation passes or it does not ship. This is what keeps a docs site honest
-as the code underneath it changes.
+With the ``-W`` flag, a broken cross-reference, a malformed heading, or a link
+to a page that no longer exists fails the build, like a failing test.
+Documentation that does not build is not deployed.
 
-Reference that cannot drift
-===========================
+Generated API reference
+=======================
 
 The API reference is generated directly from the source with Sphinx autodoc. It
-reads the actual classes, signatures, and docstrings out of the installed
-package rather than restating them by hand. Hand-copied API docs drift from the
-code the moment the code changes; generated ones cannot, because the code is
-their only source.
+reads the classes, signatures, and docstrings from the installed package, so it
+changes when the code changes.
 
-Prose grounded in the code
-==========================
+Chapters written against the code
+=================================
 
-The technology chapters are not generic tutorials. Each was written against the
-specific module that uses the library in question, and describes how it is
-actually used here, not how it is used in the abstract. The same discipline
-applies to the concept chapters: where the tool has a known limit, the docs
-state it plainly rather than imply a capability the code does not have. The
+Each technology chapter was written against the specific module that uses the
+library in question, and describes how the library is used here. The concept
+chapters state the known limits of the tool. The
 :doc:`concepts/schema-adaptation` chapter documents its own classification edge
-cases; the :doc:`concepts/privacy` chapter names the guarantees it does *not*
-make. Documentation that hides limits is documentation that cannot be trusted on
-the claims it does make.
+cases, and the :doc:`concepts/privacy` chapter names the guarantees the tool
+does *not* make.
 
 Structure
 =========
 
-The site is organized by what a reader is trying to do, not by how the code is
-packaged:
+The site is organized by what a reader is trying to do:
 
-- **Getting Started** gets a reader from nothing to generated data.
-- **Concepts** explains the design decisions and why they were made.
-- **Foundations** covers the principles and the project's lineage.
-- **Technology Stack** justifies each dependency in the context of the system.
-- **Reference** is the exhaustive, lookup-oriented material (CLI, API, testing).
+- Getting Started takes a reader from nothing to generated data.
+- Concepts explains the design decisions and why they were made.
+- Foundations covers the principles and the project's lineage.
+- Technology Stack justifies each dependency in the context of the system.
+- Reference is the lookup material (CLI, API, testing).
 
 Diagrams are authored as text (Mermaid) and rendered in-page, so they live in
 version control alongside the prose and change with it.
 
-Why this matters
-================
+Review and CI
+=============
 
-Treating documentation as a versioned, reviewed, CI-gated part of the project,
-rather than an afterthought, is a deliberate practice. It is the difference
-between a README that describes what the software was intended to do on the day
-it was written, and a documentation system that is held accountable to what the
-software actually does today.
+The documentation is a versioned part of the project and changes with the code,
+in the same commits. CI catches a build that breaks and regenerates the API
+reference. Whether the prose is still true is checked in review.

@@ -15,7 +15,6 @@ class TestFeatureFlags:
 
     def test_experimental_features_not_enabled_by_default(self, feature_flags):
         assert not feature_flags.is_enabled("advanced_relationships")
-        assert not feature_flags.is_enabled("ml_pattern_detection")
 
     def test_enable_experimental(self, feature_flags):
         result = feature_flags.enable_experimental("advanced_relationships")

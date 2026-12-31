@@ -23,7 +23,7 @@ from test_data_workbench.adaptation.constraint_check import check_constraints, r
 from test_data_workbench.adaptation.generator_factory import GeneratorFactory
 from test_data_workbench.core.models import SchemaInfo, Table
 from test_data_workbench.core.values import kind_of
-from test_data_workbench.core.template_generator import TeamTemplateGenerator
+from test_data_workbench.core.template_generator import TemplateGenerator
 
 router = APIRouter()
 
@@ -67,7 +67,7 @@ def create_adaptive_generators(request: GeneratorCreationRequest):
     if not request.include_relationships:
         schema = replace(schema, relationships=[], tables=[replace(t, foreign_key_sets=[]) for t in schema.tables])
     created = GeneratorFactory().create_generators_from_schema(schema)
-    template_generator = TeamTemplateGenerator()
+    template_generator = TemplateGenerator()
 
     files: Dict[str, str] = {}
     fallbacks = 0

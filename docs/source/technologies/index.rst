@@ -2,16 +2,15 @@
 Stack overview
 ==============
 
-Every page here stands on its own. Each can be read independently.
+Each page here can be read on its own.
 
 Each page follows the same shape: why the technology is here, the idea
-underneath it, how this project actually uses it, the sharp edges worth knowing,
-and links for further reading. Everything described is grounded in code that
-exists in this repository. Where the implementation has limits, the page says
-so.
+underneath it, how this project uses it, its sharp edges, and links for further
+reading. Everything described refers to code that exists in this repository.
+Where the implementation has limits, the page says so.
 
-The stack is deliberately small. Every dependency below is one a user has to
-install and trust, so each one has to earn its place.
+The stack is small, because a user has to install and trust every dependency
+in it.
 
 Language and distribution
 =========================

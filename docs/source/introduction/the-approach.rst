@@ -6,28 +6,24 @@ Most test-data tools ask you to describe your data before they will produce
 any: a configuration file, a schema definition, a set of rules about which
 column means what.
 
-Look at that request directly and it is strange. The database already contains
-a complete, authoritative, machine-readable description of its own structure.
-Tables, columns, types, nullability, primary keys, and the foreign-key
-relationships between them all sit in the catalog, maintained by the database
-itself and guaranteed to be current, because the engine enforces it. Asking a
-developer to write a second description is asking them to duplicate something
-that already exists, by hand, and then keep the copy synchronised forever. It
-drifts within the first week.
+The database already contains a complete, machine-readable description of its
+own structure. Tables, columns, types, nullability, primary keys, and the
+foreign-key relationships between them all sit in the catalog. The database
+maintains it and enforces it, so it is current. A second description written by
+a developer duplicates it by hand, has to be kept synchronised, and soon drifts.
 
-Test Data Workbench inverts the order of operations. The schema is treated as
-the specification, because it already is one.
+Test Data Workbench treats the schema as the specification.
 
-What that looks like in practice
-================================
+How it works
+============
 
-Reflection rather than declaration
-----------------------------------
+Reading the schema
+------------------
 
 The tool connects to the database and reads its catalog: what tables exist,
 what columns they hold, which are nullable, which are keys, and how they
-reference one another. This is a standard capability, not a trick, and it
-means the starting point is always accurate and always current.
+reference one another. This is a standard database capability, and it means the
+starting point is accurate and current.
 
 Inference over naming and structure
 -----------------------------------
@@ -39,34 +35,33 @@ name, within what the declared type allows, so a text column called
 ``email_address`` gets email addresses and one called ``created_at`` gets
 timestamps.
 
-This is heuristic, and heuristics are sometimes wrong. That admission is not a
-footnote; it drives the next decision.
+This is heuristic, and heuristics are sometimes wrong. That is why the output
+is code.
 
 Code as the output
 ------------------
 
-The tool emits generator *source code* rather than rows from behind an API.
-This is the design decision everything else rests on.
+The tool emits generator *source code* instead of serving rows from behind an
+API.
 
-Because the output is ordinary readable Python, you can read it, diff it,
-review it, edit it, and commit it alongside the tests it feeds. When the
-inference guesses wrong, and on an unfamiliar schema it eventually will, the
-correction is one obvious line of Python rather than an argument with a
-configuration language about how to express an exception. The tool's judgment
-becomes a first draft you own, not a black box you negotiate with.
+Because the output is ordinary readable Python, you can review it, edit it, and
+commit it alongside the tests it feeds. When the inference guesses wrong, and on
+an unfamiliar schema it eventually will, you correct one line of Python. You do
+not have to express the exception in a configuration language. The tool's
+judgment is a first draft that you own.
 
-Ordering derived, not guessed
------------------------------
+Ordering from foreign keys
+--------------------------
 
 Because foreign keys form a directed graph, generation order comes from a
-topological sort of that graph rather than from anyone's memory of which
-tables depend on which. Parents are generated before children, and foreign keys
+topological sort of that graph. Nobody has to remember which tables depend on
+which. Parents are generated before children, and foreign keys
 are filled from the parents' actual rows, so what comes out can be inserted.
 Some rules are not followed, ``CHECK`` constraints first among them; see
 :doc:`scope`.
 
-Values invented, not copied
----------------------------
+Generated values
+----------------
 
 The schema supplies structure and the generators supply plausible values.
 Existing rows are never copied into the output, so there is no anonymisation
@@ -76,15 +71,15 @@ even that is not permitted, metadata-only mode issues no queries against table
 contents at all.
 :doc:`../concepts/privacy` covers the guarantee and its limits.
 
-The three ideas underneath
-==========================
+The three design principles
+===========================
 
-Examined in full in :doc:`../concepts/design-principles`:
+:doc:`../concepts/design-principles` examines them in full:
 
-- **Generated code is the product.** Source you own, not rows behind an API.
-- **Degrade, never fail.** A column the tool does not recognise gets a plainer
-  value rather than a stack trace, and what could not be done is reported.
-- **Determinism on demand.** The same seed gives the same rows with the same
+- Generated code is the product. You own the source.
+- Degrade, never fail. A column the tool does not recognise gets a plainer
+  value instead of a stack trace, and what could not be done is reported.
+- Determinism on demand. The same seed gives the same rows with the same
   version of Faker, so a fixture that fails in CI fails identically on a
   developer machine.
 

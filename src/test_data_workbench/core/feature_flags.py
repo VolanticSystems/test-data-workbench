@@ -1,4 +1,4 @@
-"""Feature flag system for safe team development."""
+"""Feature flags."""
 
 from typing import Dict, Set
 from dataclasses import dataclass, field
@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 
 @dataclass
 class FeatureFlags:
-    """Runtime feature flag management for team safety."""
+    """Which features are enabled at runtime."""
     
     enabled_features: Set[str] = field(default_factory=lambda: {
         'basic_generation',
@@ -18,8 +18,6 @@ class FeatureFlags:
     
     experimental_features: Set[str] = field(default_factory=lambda: {
         'advanced_relationships',
-        'ml_pattern_detection',
-        'real_time_collaboration',
         'performance_optimization'
     })
     

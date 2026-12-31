@@ -2,9 +2,8 @@
 Design Principles
 =================
 
-Three decisions shape everything else in Test Data Workbench. They are worth
-stating plainly, because they explain not just how the system works but why it
-declines to do certain things that competing tools do.
+Three decisions shape everything else in Test Data Workbench. They explain how
+the system works and why it does not do certain things that competing tools do.
 
 Generated code is the product
 =============================
@@ -31,29 +30,27 @@ modules, one per table:
    ├── README.md
    └── CONTRIBUTING.md
 
-This is a deliberate trade. It costs a layer of indirection: you run generated
-code rather than call a library function. It buys three things that matter more
-in practice.
+This is a trade. It costs a layer of indirection, because you run generated
+code instead of calling a library function. In return you get inspection, easy
+correction and ownership.
 
-**Inspectability.** You can read exactly how every column is produced. There is
-no hidden model, no opaque configuration resolution. What you see in
-``users.py`` is what runs.
+You can read how every column is produced. There is no hidden model and no
+opaque configuration resolution. What you see in ``users.py`` is what runs.
 
-**Correctability.** When the tool misreads a column, the fix is one obvious line
-of Python, not a new entry in a configuration DSL that you must first learn.
-Heuristic classification will sometimes be wrong; the design assumption is that
-an error you can fix in one line is better than one you have to work around.
+When the tool misreads a column, you fix one line of Python. There is no
+configuration DSL to learn first. Heuristic classification will sometimes be
+wrong, and the design assumes that an error you can fix in one line is better
+than one you have to work around.
 
-**Ownership.** The generated code is yours. Commit it, extend it, and review it
-like any other module. The tool can leave your project entirely and
-the fixtures keep working.
+The generated code is yours. Commit it, extend it, and review it like any other
+module. If you remove the tool from your project, the fixtures keep working.
 
 Degrade, never fail
 ===================
 
-A schema-adaptive tool meets schemas it does not fully understand. The design
-question is what happens then. Test Data Workbench settles it per column, in
-the order described in :doc:`fallback-ladder`:
+A schema-adaptive tool meets schemas it does not fully understand. Test Data
+Workbench handles this per column, in the order described in
+:doc:`fallback-ladder`:
 
 #. **Meaning**, where the column's name gives one away: an email address for
    ``email``, a price for ``price``, always within the declared type.
@@ -70,17 +67,16 @@ The ladder is for schemas the tool can read but does not fully understand. A
 database it cannot read at all, or one with no tables, is an error: ``tdw``
 says why, exits with a failure code and writes nothing.
 
-The principle behind the principle: **for test data, partial and plausible beats
-perfect and fragile.** A dataset that is 90% ideal and 100% present is more
-useful than one that is flawless for the tables the tool understood and absent
-for the rest.
+For test data, partial and plausible is better than perfect and fragile. A
+dataset that is 90% ideal and 100% present is more useful than one that is
+flawless for the tables the tool understood and absent for the rest.
 
 Determinism on demand
 =====================
 
 Reproducibility is not automatic in a system built on ``Faker`` and ``random``.
-It has to be engineered, and small leaks defeat it. Test Data Workbench treats
-byte-level reproducibility as a testable property, not an aspiration.
+It has to be engineered, and small leaks defeat it. Test Data Workbench tests
+for byte-level reproducibility.
 
 There are two outputs to reproduce. The generated *code* depends only on the
 schema and the version of the tool, so two deploys of the same database write
@@ -108,8 +104,8 @@ Achieving that meant closing leaks that are easy to miss:
   differ. Generated dates fall in fixed years instead, 2020 to 2024 by default.
 - **Hash-seeded iteration order.** Python randomizes the iteration order of
   sets of strings between processes. Emitting anything derived from
-  ``set(...)`` iteration silently breaks cross-process reproducibility; the
-  code sorts before emitting.
+  ``set(...)`` iteration breaks cross-process reproducibility, with no error;
+  the code sorts before emitting.
 - **Shared random state.** Each generator has its own ``random.Random`` and its
   own seeded Faker, so what one generator does cannot change another's values.
 
@@ -119,8 +115,8 @@ nondeterministic dataset is worse than none.
 What these principles rule out
 ==============================
 
-Stating the principles also settles what the tool does *not* try to be, covered
-in :doc:`privacy` and :doc:`../introduction/scope`:
+These principles also settle what the tool does *not* try to be, as covered in
+:doc:`privacy` and :doc:`../introduction/scope`:
 
 - It is not a statistical or ML synthesizer. It does not learn distributions
   from your data; it produces plausible values from schema structure.
@@ -128,5 +124,4 @@ in :doc:`privacy` and :doc:`../introduction/scope`:
   real rows is a different problem with a different risk profile.
 - It is not an ETL or data-pipeline framework.
 
-Those are real, valuable products. Keeping them out of scope is what lets this
-tool make its own guarantees hold every time.
+Those are real, valuable products, and they are out of scope here.

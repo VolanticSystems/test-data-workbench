@@ -2,7 +2,7 @@
 Architecture
 ============
 
-Test Data Workbench is a pipeline: a schema goes in one end, a directory of
+Test Data Workbench is a pipeline. A schema goes in one end and a directory of
 generator code comes out the other. The stages are separable and each has a
 single responsibility.
 
@@ -51,12 +51,11 @@ foreign keys. Composite keys are kept whole. It also reads unique indexes, leave
 out partitions and SQLite virtual tables, and notes rules that generated rows may
 break, such as exclusion constraints. On top of that structure it adds:
 
-- **Entity classification.** Each table is scored against name patterns to
-  assign an entity type (user, product, order, and so on). The scoring is
-  heuristic and deliberately transparent; its limits are documented in
-  :doc:`schema-adaptation`.
-- **Personal data flags**, from column names alone.
-- **Patterns in sampled rows**, such as a column that holds email addresses.
+- Entity classification. Each table is scored against name patterns to assign
+  an entity type (user, product, order, and so on). The scoring is heuristic
+  and transparent; its limits are documented in :doc:`schema-adaptation`.
+- Personal data flags, from column names alone.
+- Patterns in sampled rows, such as a column that holds email addresses.
   These are shown on screen and do not influence the generated code.
 
 Structural analysis never reads row data. Counting and sampling rows do, and
@@ -132,10 +131,11 @@ Interfaces
 
 The same engine is reachable two ways:
 
-- **CLI** (``tdw``): the primary interface, documented in :doc:`../reference/cli`.
-- **FastAPI REST API**: the same operations over HTTP with automatic OpenAPI
-  documentation. It has no authentication and is meant for the machine it runs
-  on; see :doc:`../technologies/fastapi`.
+- The CLI (``tdw``) is the primary interface, documented in
+  :doc:`../reference/cli`.
+- The FastAPI REST API offers the same operations over HTTP with automatic
+  OpenAPI documentation. It has no authentication and is meant for the machine
+  it runs on; see :doc:`../technologies/fastapi`.
 
 Package layout
 ==============

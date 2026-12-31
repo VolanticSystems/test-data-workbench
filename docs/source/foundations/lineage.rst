@@ -3,9 +3,9 @@ Lineage and Evolution
 =======================
 
 Test Data Workbench is the third generation of a test-data tooling idea. Each
-generation kept the goal, realistic relational test data on demand, and changed
-the fundamental approach. The most interesting decision in the current
-generation is a reversal of the one that defined the first two.
+generation kept the goal of realistic relational test data on demand and changed
+the approach. The current generation reverses the decision that defined the
+first two.
 
 Three generations
 ==================
@@ -40,38 +40,30 @@ database it already knew.
 
 The third generation inverts the relationship between tool and schema. The
 schema is now an *input*, discovered at runtime through reflection, and the
-generators are an *output*, written to fit it. The tool stopped being an
-e-commerce data generator that happens to be configurable and became a
-generator *of* generators for any relational schema.
+generators are an *output*, written to fit it. The tool is a generator *of*
+generators for any relational schema.
 
 This is why the current codebase shares no modules with its predecessors. It is
-not a refactor of the earlier generations; it is a different kind of program
-that inherited only the goal. The earlier fixed-schema generators are the thing
-this generation replaced with a factory.
+a different kind of program that inherited only the goal. It replaced the
+earlier fixed-schema generators with a factory.
 
 What was gained and what it cost
 ================================
 
-**Gained: reach.** The tool now works against databases nobody anticipated when
-it was written. That is the whole point of a schema-adaptive design.
+The gain is reach. The tool now works against databases nobody anticipated when
+it was written.
 
-**Cost: certainty.** A fixed-schema generator knows precisely what an ``orders``
-table means because someone told it. A schema-adaptive one infers meaning from
-names and structure, and inference is fallible. Two design choices exist
-specifically to pay down that cost:
+The cost is certainty. A fixed-schema generator knows what an ``orders`` table
+means because someone told it. A schema-adaptive one infers meaning from names
+and structure, and inference is fallible. Two design choices reduce that cost:
 
 - With the :doc:`../concepts/fallback-ladder`, a column the tool does not
   understand gets a plainer value instead of failing the run.
 - :doc:`../concepts/design-principles` makes generated code the product, so a
-  misclassification is a one-line fix rather than a defect you route around.
+  misclassification is a one-line fix.
 
-In other words, the current generation accepts that it will sometimes be wrong
-about a schema, and is built so that being wrong is cheap.
+How it was built
+================
 
-Where the earlier work still lives
-==================================
-
-The build history is preserved rather than hidden. The specification prompt that
-seeded the schema-adaptive rewrite is kept under ``docs/history/`` in the
-repository. The system was built with AI assistance under human-owned
-architecture, and the record of that is part of the project.
+The system was built with AI assistance. The architecture, the design decisions
+and the review of the result are the work of Volantic Systems.

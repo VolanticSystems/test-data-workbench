@@ -12,15 +12,13 @@ gives that same engine a second, optional way in: a script, a browser hitting
 ``/docs``, or a CI job can call ``POST /v4/schema/analyze`` or
 ``POST /v4/deployment/rapid`` over HTTP without shelling out to the CLI.
 
-It was picked over hand-rolling a Starlette app, or reaching for a WSGI
-framework, because it turns work already being done for another reason,
-writing Pydantic request and response models (see :doc:`pydantic`), directly
-into two further benefits: request validation, and an OpenAPI document that
-``/docs`` (Swagger UI) and ``/redoc`` (ReDoc) render without a separate
-schema-writing step. Nothing about the API layer needed to be described twice.
+It was picked over a hand-written Starlette app or a WSGI framework because the
+Pydantic request and response models (see :doc:`pydantic`) then also provide
+request validation and an OpenAPI document. ``/docs`` (Swagger UI) and
+``/redoc`` (ReDoc) render that document without a separate schema-writing step.
 
 The CLI remains primary. There is no console-script entry for the API in
-``pyproject.toml``; starting it is a deliberate, separate action (see
+``pyproject.toml``; you start it as a separate step (see
 `Limits of access`_). It is meant for the machine it runs on: it has no
 authentication, and it connects to databases and writes files for whoever can
 reach it.
@@ -35,38 +33,34 @@ convention between a Python web application and its server: under WSGI, one
 worker (a thread or process) is occupied for the full duration of one request,
 so serving many slow, I/O-bound connections at once means provisioning many
 workers. Under ASGI, a single process runs an event loop that holds many
-in-flight requests as suspended coroutines, resuming each one exactly when its
+in-flight requests as suspended coroutines, resuming each one when its
 I/O (a network read, a database round trip) completes. Uvicorn, the ASGI
-server this project depends on (``uvicorn>=0.24.0`` in ``pyproject.toml``), is
-what actually runs that event loop; FastAPI (via Starlette) is the application
+server this project depends on (``uvicorn>=0.24.0`` in ``pyproject.toml``),
+runs that event loop; FastAPI (via Starlette) is the application
 that speaks the ASGI protocol to it. The specification itself lives at the
 `ASGI documentation <https://asgi.readthedocs.io/en/latest/>`_.
 
-The important nuance: this is **concurrency, not parallelism**. One event loop
+This is concurrency, and it is different from parallelism. One event loop
 means one thread making progress on many requests by interleaving them at
-``await`` points, not multiple requests literally executing Python bytecode at
-the same instant. A coroutine that never actually yields, because it is doing
-synchronous, blocking work instead of awaiting real I/O, blocks that entire
-loop, not just its own request. This matters concretely for this codebase; see
-`Plain functions for blocking work`_.
+``await`` points; only one of them executes Python bytecode at any instant. A
+coroutine that never yields, because it is doing synchronous, blocking work,
+blocks the entire loop and every request on it. For how this codebase handles
+that, see `Plain functions for blocking work`_.
 
 FastAPI's other core idea is **dependency injection**: a path operation can
 declare a parameter as ``Depends(some_callable)``, and FastAPI resolves and
 calls it per request, commonly used for shared database sessions,
-authentication, or pagination parameters. It is worth naming here because it
-is one of FastAPI's signature features, but it is also worth being precise
-that none of the five routers in this project use it. No module under
-``src/test_data_workbench/api/`` uses ``Depends``; every handler is
-self-contained, either calling straight into the core engine or building its
-response directly.
+authentication, or pagination parameters. None of the five routers in this
+project use it. No module under ``src/test_data_workbench/api/`` uses
+``Depends``; every handler is self-contained, either calling into the core engine
+or building its response directly.
 
-The third idea is the **OpenAPI document as a generated contract rather than a
-hand-maintained one**. FastAPI walks every path operation, its declared
+The third idea is that the OpenAPI document is generated from the code, so nobody
+maintains it by hand. FastAPI walks every path operation, its declared
 ``response_model``, and the Pydantic field metadata behind it, and builds a
 JSON Schema-based document from that, per the `OpenAPI Specification
-<https://spec.openapis.org/oas/v3.1.0>`_ (formerly "Swagger"). Nobody edits
-that document by hand; it is a byproduct of type hints that were going to
-exist anyway for validation.
+<https://spec.openapis.org/oas/v3.1.0>`_ (formerly "Swagger"). It comes from the
+type hints that validation already needs.
 
 How it fits this project
 -------------------------
@@ -74,8 +68,8 @@ How it fits this project
 ``src/test_data_workbench/api/main.py`` builds one ``FastAPI`` instance and
 mounts five routers on it, one per concern. They call directly into the same
 analyzer, generator factory, validators and templates the CLI uses (see
-:doc:`../concepts/architecture`); the API is a second door onto the same
-engine, not a parallel implementation of it.
+:doc:`../concepts/architecture`); the API is a second interface to the same
+engine.
 
 App construction and lifespan
 ------------------------------
@@ -150,7 +144,7 @@ to a schema FastAPI validates the outgoing response against and documents in
 Plain functions for blocking work
 -----------------------------------
 
-That handler is ``def``, not ``async def``, and the difference matters. The
+That handler is ``def``, not ``async def``. The
 engine uses synchronous database drivers, so analyzing a schema blocks whatever
 thread it runs on. FastAPI awaits an ``async def`` handler on the event loop,
 where one slow database would stop the server from answering anyone. It runs a
@@ -204,20 +198,19 @@ Limits of access
 The server is started with ``python -m test_data_workbench.api.main`` and listens
 on ``127.0.0.1:8000``. These measures keep it to the machine it runs on:
 
-- **Host names.** ``TrustedHostMiddleware`` refuses requests that are not
-  addressed to ``127.0.0.1``, ``localhost`` or ``[::1]``. This stops a web page
-  from reaching the API through a domain name that has been pointed at your
-  machine.
-- **Origins.** A request that carries an ``Origin`` header is refused with a
-  ``403`` unless it is the server's own or one of two local development origins,
+- ``TrustedHostMiddleware`` refuses requests that are not addressed to the host
+  names ``127.0.0.1``, ``localhost`` or ``[::1]``. This stops a web page from
+  reaching the API through a domain name that has been pointed at your machine.
+- A request that carries an ``Origin`` header is refused with a ``403`` unless it
+  is the server's own or one of two local development origins,
   ``http://localhost:3000`` and ``http://localhost:8080``. CORS lets pages from
   those two read the responses. The list is in ``main.py``, not in
   configuration.
-- **Address.** The start command refuses to listen on an address that other
-  machines can reach, unless ``--allow-remote`` is given.
+- The start command refuses to listen on an address that other machines can
+  reach, unless ``--allow-remote`` is given.
 
-To serve other machines on purpose, use both the option and the names the server
-may be reached by:
+To serve other machines, give both the option and the names the server may be
+reached by:
 
 .. code-block:: bash
 
@@ -232,21 +225,21 @@ to 5 MB: a larger one, or one sent without a length, gets a ``413``. The other
 reports how long each request took in an ``X-Process-Time`` header and counts
 requests for ``/health``.
 
-Error handling: what a caller actually sees on failure
+Error responses
 ----------------------------------------------------------
 
 ``main.py`` replaces three of FastAPI's default error responses.
 
-- **404.** If an endpoint gave a reason, such as "No analysis found for 'shop'",
-  it is passed on. For a path that does not exist, the response lists the
-  endpoints that do.
-- **422, invalid request.** The standard response repeats the submitted values,
-  and one of those may be a connection string with a password in it. The handler
-  leaves them out and returns only the error type, the location and the message.
-  A field the request model does not have is one such error; see
+- For a ``404``, if an endpoint gave a reason, such as "No analysis found for
+  'shop'", it is passed on. For a path that does not exist, the response lists
+  the endpoints that do.
+- For a ``422``, an invalid request, the standard response repeats the submitted
+  values, and one of those may be a connection string with a password in it. The
+  handler leaves them out and returns only the error type, the location and the
+  message. A field the request model does not have is one such error; see
   :doc:`pydantic`.
-- **500.** An unexpected exception gives a fixed message, with no details. The
-  details are in the server log.
+- For a ``500``, an unexpected exception gives a fixed message, with no details.
+  The details are in the server log.
 
 The schema-analysis and rapid-deployment endpoints treat a database that cannot
 be read as an answer, not as a server error. They return ``200`` with
@@ -283,33 +276,33 @@ described in :doc:`../reference/testing`.
 Sharp edges and limits
 -----------------------
 
-**No authentication on any route.** See `Limits of access`_.
+No route has authentication. See `Limits of access`_.
 
-**The generator endpoints depend on an earlier request.** ``POST
+The generator endpoints depend on an earlier request. ``POST
 /v4/generators/create`` and ``POST /v4/generators/generate`` work on a schema
 that ``POST /v4/schema/analyze`` has already stored, and answer ``404`` if there
 is none.
 
-**Rows are returned in the response body**, so ``generate`` is limited to 10,000
+Rows are returned in the response body, so ``generate`` is limited to 10,000
 rows and 200,000 values per request, including the parent tables it adds. Larger
 volumes belong in the generators that ``tdw deploy`` writes.
 
-**Generated code runs in the server process.** ``generate`` and the constraint
+Generated code runs in the server process. ``generate`` and the constraint
 check of a deployment execute the code that was just written from the schema.
 Database names can only enter that code as escaped strings; see
 :doc:`jinja2`. Code submitted for validation is a different matter: it is parsed
 and never run.
 
-**Validation is a structural check, not a security review.** ``POST
-/v4/validation/validate-contribution`` looks for the expected class and methods
-and a short list of blocked imports and calls, which a determined author could
-work around.
+Validation is a structural check, and it is no substitute for a security review.
+``POST /v4/validation/validate-contribution`` looks for the expected class and
+methods and a short list of blocked imports and calls, which a determined author
+could work around.
 
-**The timeout covers connecting, and only for PostgreSQL.** A query that hangs
+The timeout covers connecting, and only for PostgreSQL. A query that hangs
 after the connection is made keeps its thread. The pool is limited, so enough
 of those would still stop the server from answering.
 
-**All server-side state is process-local memory.** The remembered analyses and
+All server-side state is process-local memory. The remembered analyses and
 deployments and the request count do not survive a restart, and are not shared
 if the API is run with more than one worker.
 
@@ -328,7 +321,7 @@ Official documentation
   `Router organisation and versioned prefixes`_.
 - `Handling Errors <https://fastapi.tiangolo.com/tutorial/handling-errors/>`_:
   custom exception handlers and how they interact with the default error
-  paths, background for `Error handling: what a caller actually sees on failure`_.
+  paths, background for `Error responses`_.
 - `Testing <https://fastapi.tiangolo.com/tutorial/testing/>`_: ``TestClient``
   usage, background for `Testing the endpoints`_.
 - `Concurrency and async / await <https://fastapi.tiangolo.com/async/>`_:
@@ -344,15 +337,15 @@ Tutorials and blogs
 ~~~~~~~~~~~~~~~~~~~~~
 
 - `What actually blocks your FastAPI event loop
-  <https://a-smol-cat.fr/posts/asyncio_and_fastapi>`_: a focused, practical
-  walkthrough of the failure mode that plain functions avoid here, a synchronous
-  call sitting inside an ``async def`` that is invisible at low request rates and
-  serializes everything at higher ones.
+  <https://a-smol-cat.fr/posts/asyncio_and_fastapi>`_: a walkthrough of the
+  failure that plain functions avoid here, a synchronous call inside an
+  ``async def`` that is invisible at low request rates and serializes everything
+  at higher ones.
 
 Videos
 ~~~~~~~~
 
 - `Every ASGI Concept In a Single Video
-  <https://www.youtube.com/watch?v=TYIRWdgO9QQ>`_ (Code Collider): a from-first-
-  principles walkthrough of ASGI itself, the protocol underneath the
-  concurrency model described in `The idea underneath`_.
+  <https://www.youtube.com/watch?v=TYIRWdgO9QQ>`_ (Code Collider): a walkthrough
+  of ASGI from first principles, the protocol underneath the concurrency model
+  described in `The idea underneath`_.

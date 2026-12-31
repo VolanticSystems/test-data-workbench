@@ -12,8 +12,8 @@ from test_data_workbench.adaptation.config_builder import ConfigurationBuilder
 from test_data_workbench.adaptation.rapid_deployment import RapidAdapter
 from test_data_workbench.cli.demo import build_demo_database, connection_string_for
 from test_data_workbench.core.defensive_manager import DefensiveGeneratorManager
-from test_data_workbench.core.template_generator import TeamTemplateGenerator
-from test_data_workbench.core.validators import TeamContributionValidator
+from test_data_workbench.core.template_generator import TemplateGenerator
+from test_data_workbench.core.validators import ContributionValidator
 
 
 class TestPipelineIntegration:
@@ -126,7 +126,7 @@ class TestPipelineIntegration:
 
     def test_validation_integration(self, demo_schema):
         """Test validation system integration."""
-        validator = TeamContributionValidator(demo_schema)
+        validator = ContributionValidator(demo_schema)
 
         # Test valid Python generator code
         valid_code = '''
@@ -188,13 +188,13 @@ class TestGenerator:
         assert len(scenarios) >= 3
 
         # Step 5: Template Generation
-        template_gen = TeamTemplateGenerator()
+        template_gen = TemplateGenerator()
         templates = await self._generate_team_templates_async(template_gen, schema_info)
 
         assert len(templates) >= 6  # At least 3 entities × 2 skill levels
 
         # Step 6: Validation
-        validator = TeamContributionValidator(schema_info)
+        validator = ContributionValidator(schema_info)
 
         # Validate one of the generated templates
         for template_name, template_code in templates.items():

@@ -117,7 +117,7 @@ class GeneratorCreationResponse(BaseModel):
     warnings: List[str] = Field(default_factory=list)
 
 
-class TeamTemplate(BaseModel):
+class StarterTemplate(BaseModel):
     """Starting template for a generator."""
     name: str
     skill_level: str
@@ -127,9 +127,9 @@ class TeamTemplate(BaseModel):
     safe_areas: List[str]
 
 
-class TeamTemplatesResponse(BaseModel):
+class TemplatesResponse(BaseModel):
     """Starting templates and how to use them."""
-    templates: List[TeamTemplate]
+    templates: List[StarterTemplate]
     contribution_guide: str
 
 

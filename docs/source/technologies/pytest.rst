@@ -2,23 +2,19 @@
 pytest
 ======
 
-Test Data Workbench generates code, and generated code is exactly the kind of
-artifact that is easy to get subtly wrong while looking right: it parses,
-it has a plausible shape, and it still fails the moment something calls it.
-pytest is the tool that catches that gap.
+Test Data Workbench generates code. Generated code can parse and look plausible
+and still fail when something calls it. The project's pytest suite catches such
+failures.
 
 Why pytest
 ----------
 
-The project needs a test runner that can express three things directly:
-fixtures composed from other fixtures (a schema
-built from tables built from columns), async tests (much of the analysis
-and deployment path is ``async def``), and enough test files that plain
-``assert`` statements with readable failure output matter more than they
-would in a five-file project. pytest gives all three natively: fixtures,
-``pytest-asyncio`` integration, and assertion introspection that reports
-what a failed ``assert`` actually compared, with no custom assertion
-methods to learn. The suite has 575 tests in 21 modules under ``tests/``,
+The project needs fixtures composed from other fixtures (a schema built from
+tables built from columns) and async tests, because much of the analysis and
+deployment path is ``async def``. With many test files, it also needs plain
+``assert`` statements with readable failure output. pytest has fixtures, supports
+async tests through ``pytest-asyncio``, and reports what a failed ``assert``
+compared, with no custom assertion methods to learn. The suite has 575 tests in 21 modules under ``tests/``,
 counting each parametrized case. It runs on every pull request and every push
 to ``main``, across three Python versions and two operating systems, and it is
 the reason the project can claim that a database accepts the rows its generated
@@ -35,18 +31,15 @@ in. Compare that to the older xUnit style (Python's own ``unittest.TestCase``,
 Java's JUnit 3/4), where setup lives in an inherited ``setUp``/``tearDown``
 pair that runs unconditionally for every test in the class whether that test
 needs it or not, and where sharing setup across classes means subclassing.
-pytest fixtures are requested, not inherited: a test asks for exactly the
-fixtures it needs, fixtures can themselves request other fixtures, and a
-fixture can be swapped for a different implementation at any scope without
-touching the tests that consume it. The official documentation calls this
-out directly as the design's reason for existing, better than the classic
-xUnit style of setup/teardown functions.
+A pytest test requests the fixtures it needs. Fixtures can request other
+fixtures, and a fixture can be replaced with a different implementation at any
+scope without touching the tests that use it. The official documentation presents
+this as an improvement on the classic xUnit style of setup/teardown functions.
 
-Every test in this codebase still follows the older, more universal shape
-underneath the fixture plumbing: arrange, act, assert. Build the input
-(often *by requesting a fixture that already built it*), call the thing
-under test, check the result. ``tests/test_pii_detection.py`` makes the
-three phases almost mechanically visible:
+Every test in this codebase follows the older arrange, act, assert shape. Build
+the input (often *by requesting a fixture that already built it*), call the thing
+under test, check the result. ``tests/test_pii_detection.py`` shows the three
+phases clearly:
 
 .. code-block:: python
 
@@ -61,13 +54,12 @@ three phases almost mechanically visible:
 ``analyzer`` and ``mixed_schema_tables`` are the arrange step, supplied as
 fixtures rather than written inline.
 
-A second idea worth naming explicitly: the vocabulary distinction between
-test doubles. Martin Fowler's "Mocks Aren't Stubs" is the canonical
-reference: a **stub** returns canned answers, a **fake** is a real, working,
+A second idea is the vocabulary for test doubles. The usual reference is Martin
+Fowler's "Mocks Aren't Stubs": a **stub** returns canned answers, a **fake** is a real, working,
 simplified implementation, and a **mock** additionally records how it was
 called so the test can assert on those calls after the fact (behavior
 verification, as opposed to the state verification a stub or fake supports).
-``tests/test_defensive_manager.py`` uses this distinction concretely without
+``tests/test_defensive_manager.py`` uses this distinction without
 naming it: ``GoodGenerator``, ``BadGenerator``, and ``FallbackGenerator``
 are hand-written classes with a real, working ``generate()`` method, that
 is, fakes, used to drive ``DefensiveGeneratorManager`` through its success,
@@ -76,16 +68,14 @@ for later assertion, so nothing in that file is a mock in Fowler's strict
 sense. The suite reaches for fakes, not mocks, everywhere it needs a test
 double.
 
-The last idea is specific to testing a code *generator* rather than a
-function: the unit under test does not return a value, it returns *source
-code that, when run, produces a value*. Asserting on the string is weak,
-because syntactically valid Python can still be behaviorally wrong.
-``tests/test_generated_execution.py`` names this directly in its module
-docstring, and the fix it applies, actually executing the generated
-artifact, is a much stronger test: closer in spirit to
-an acceptance test of the generator's output than a unit test of the
-generator's text. ``tests/test_insertable.py`` takes it to the end, and loads
-the output into a real database.
+The last idea is specific to testing a code *generator*. The unit under test
+returns *source code that, when run, produces a value*. Asserting on the string
+is weak, because syntactically valid Python can still be behaviorally wrong.
+``tests/test_generated_execution.py`` says this in its module docstring, and it
+executes the generated code. That is a much stronger test, closer to an
+acceptance test of the generator's output than a unit test of the generator's
+text. ``tests/test_insertable.py`` goes further and loads the output into a
+database.
 
 How it fits this project
 -------------------------
@@ -119,9 +109,9 @@ groups the fixtures and helper methods those tests share.
 Fixtures and conftest
 ----------------------
 
-``tests/conftest.py`` is the spine of the suite: fixtures defined there are
-visible to every test module without an import, because pytest auto-discovers
-``conftest.py`` files by directory scope. It defines the shared schema
+Fixtures defined in ``tests/conftest.py`` are visible to every test module
+without an import, because pytest auto-discovers ``conftest.py`` files by
+directory scope. It defines the shared schema
 vocabulary the rest of the suite builds on:
 
 .. code-block:: python
@@ -168,7 +158,7 @@ Checking that generated source passes ``compile(code, ..., "exec")`` proves that
 it parses, and nothing more. A module can compile and still raise ``NameError``
 when ``generate()`` runs. ``tests/test_generated_execution.py`` guards against
 that. It executes the source in an isolated namespace, takes the one class ending in
-``Generator``, and calls it for real:
+``Generator``, and calls it:
 
 .. code-block:: python
 
@@ -222,10 +212,9 @@ means awaiting them.
            schema_info = await analyzer.analyze_production_schema(conn_str, metadata_only=True)
 
 The explicit ``@pytest.mark.asyncio`` on that test (and on the rest of the
-async tests in the suite) is redundant under auto mode, pytest-asyncio
-would collect and run it correctly without the decorator, but it is not
-wrong: the decorator is harmless in auto mode and documents intent at the
-call site. ``markers = ["asyncio: ...", "slow: ..."]`` in ``pyproject.toml``
+async tests in the suite) is redundant under auto mode, because pytest-asyncio
+would collect and run it without the decorator. The decorator is harmless and
+documents intent at the call site. ``markers = ["asyncio: ...", "slow: ..."]`` in ``pyproject.toml``
 registers both names so pytest does not emit an unknown-marker warning when
 it sees them, independent of whether ``asyncio_mode`` needs the marker to
 function.
@@ -235,12 +224,11 @@ Markers and selecting subsets
 
 Two custom markers are registered in ``pyproject.toml``: ``asyncio`` (used
 throughout, as above) and ``slow``. ``slow`` is declared but not currently
-applied to any test in the suite, there is no ``-m slow`` or
-``-m "not slow"`` invocation anywhere in CI or the docs either. The
-mechanism to select subsets exists (``pytest -m asyncio`` would run only
-the async tests, ``pytest -m "not slow"`` would skip anything tagged slow
-once something is), it is just unused today. The suite instead splits by
-*file*: the PostgreSQL job in CI names the two modules it runs, see
+applied to any test in the suite, and there is no ``-m slow`` or
+``-m "not slow"`` invocation in CI or the docs. You can select subsets
+(``pytest -m asyncio`` would run only the async tests, and
+``pytest -m "not slow"`` would skip anything tagged slow once something is), but
+the project does not do so today. The suite instead splits by *file*: the PostgreSQL job in CI names the two modules it runs, see
 `Integration tests against a real database`_ below.
 
 ``pytest.mark.skipif`` is used for conditional skipping instead, gating an
@@ -276,8 +264,7 @@ declared types and their families, table definitions to deploy. From
        assert classify_column_pii(column_name) == expected_category
 
 Each tuple becomes its own test ID in the pytest report, so a failure names
-the exact column-name pattern that broke rather than reporting one failure
-for a loop over all cases.
+the column-name pattern that broke.
 
 Mocking, and mostly not needing it
 ------------------------------------
@@ -285,7 +272,7 @@ Mocking, and mostly not needing it
 The suite uses no mocking library. Where a test has to change something in the
 program, such as the clock or
 the working directory, it uses pytest's own ``monkeypatch``. Where it needs a
-substitute implementation, it writes a small, real class, a fake in Fowler's
+substitute implementation, it writes a small class, a fake in Fowler's
 terms:
 
 .. code-block:: python
@@ -305,22 +292,20 @@ terms:
        result = defensive_manager.generate_safely("users", 4)
        assert result.generator_used == "fallback"
 
-This fits the project generally: most of the suite exercises real SQLite
-databases through ``tmp_path`` rather than mocking a database connection,
-and, as described above, executes real generated code rather than mocking
-what a generator would return. A ``BadGenerator`` that genuinely raises is a
-closer approximation of a broken user-contributed generator than a
-``Mock(side_effect=RuntimeError)`` would be, and it exercises the real
-``generate(count)`` call signature rather than an unconstrained mock that
-would accept any call shape.
+This fits the rest of the project: most of the suite exercises real SQLite
+databases through ``tmp_path``, and, as described above, executes the generated
+code. A ``BadGenerator`` that raises is a closer approximation of a broken
+user-contributed generator than a ``Mock(side_effect=RuntimeError)`` would be. It
+also exercises the ``generate(count)`` call signature, whereas an unconstrained
+mock would accept any call.
 
 Integration tests against a real database
 --------------------------------------------
 
 Most of the suite runs entirely against SQLite, built fresh per test with
 pytest's ``tmp_path`` fixture (a ``pathlib.Path`` unique to that test,
-cleaned up automatically). ``tests/test_metadata_only.py`` is a strong
-example of testing a negative with this pattern: proving that
+cleaned up automatically). ``tests/test_metadata_only.py`` uses this pattern to
+test a negative: proving that
 ``metadata_only=True`` issues *zero* SQL against table data cannot be done
 by inspecting the returned ``SchemaInfo`` alone, since an absent field does
 not prove a query was never sent, only that its result was discarded. The
@@ -352,17 +337,15 @@ during the call and captures the literal SQL text:
        offending = _select_statements_touching(capture.statements, TABLE_NAMES)
        assert offending == [], f"metadata_only=True issued SQL against table data: {offending}"
 
-The file also carries a deliberate contrast class,
+The file also has a control class,
 ``TestDefaultModeStillReadsTableData``, that asserts the *opposite* on the
 default (non-``metadata_only``) path: SELECTs against table data ARE issued.
 Its docstring explains why: if that assertion ever failed, it would mean the
 SQL-capture mechanism itself was broken, which would make the
-zero-queries test above a false pass rather than a real one. Testing the
-capture mechanism's ability to detect data access is what makes the negative
-assertion meaningful.
+zero-queries test above a false pass.
 
-``tests/test_postgres_integration.py`` goes one step further and tests
-against a real PostgreSQL server rather than SQLite, because the two differ in
+``tests/test_postgres_integration.py`` tests
+against a real PostgreSQL server, because the two differ in
 types, in what reflection returns, and in how strictly they check a value. The
 whole module is gated behind an environment variable so the default local and
 CI run is unaffected:
@@ -390,7 +373,7 @@ from the main SQLite-only matrix. It requires the ``postgres`` extra
 Determinism and seeded tests
 ------------------------------
 
-Reproducibility is treated as a property to assert on, not an assumption.
+The tests assert reproducibility.
 ``tests/test_generated_execution.py`` defines one small helper for it:
 
 .. code-block:: python
@@ -432,35 +415,32 @@ threshold; see `Sharp edges and limits`_.
 Sharp edges and limits
 -----------------------
 
-**Coverage is measured, not enforced.** The ``coverage`` CI job produces a
-percentage and an XML artifact and stops there, no ``--cov-fail-under``, no
-gate on the pull request. A coverage regression is visible to a human who
-opens the job output, not something CI will block on by itself.
+Coverage is measured but not enforced. The ``coverage`` CI job produces a
+percentage and an XML artifact. There is no ``--cov-fail-under`` and no gate on
+the pull request, so a drop in coverage is visible only to a person who opens the
+job output.
 
-**The slow marker is declared but unused.** ``slow`` is registered in
+The slow marker is declared but unused. ``slow`` is registered in
 ``pyproject.toml`` and never applied to a test. There is currently no way to
 run "the fast subset" of this suite; every local ``pytest`` invocation runs
 everything under ``testpaths``.
 
-**Auto mode applies to every async test, project-wide, with no per-test
-opt-in.** ``asyncio_mode = "auto"`` treats every ``async def test_...``
-function as an asyncio test automatically. That is exactly what this
-codebase wants today, every async test genuinely exercises an awaited code
-path, but it is a global setting: a future ``async def test_...`` added
-purely to use ``async with`` on a non-async resource, or written by
-mistake, would silently become an asyncio test too, rather than failing
-loudly as "async def used without a marker" the way strict mode would.
-Auto mode trades that guardrail for the convenience of never having to
-remember the decorator, which is a reasonable trade at this suite's current
-size and consistency.
+Auto mode applies to every async test in the project, with no per-test opt-in.
+``asyncio_mode = "auto"`` treats every ``async def test_...`` function as an
+asyncio test. That suits this codebase today, where every async test exercises an
+awaited code path. But it is a global setting: a future ``async def test_...``
+written by mistake, or only to use ``async with`` on a non-async resource, would
+also become an asyncio test. Strict mode would fail it as "async def used without
+a marker". Auto mode gives up that check so that nobody has to remember the
+decorator, which is reasonable at this suite's current size and consistency.
 
-**Assertion strictness varies.** ``tests/test_integration.py`` makes broad
+Assertion strictness varies. ``tests/test_integration.py`` makes broad
 smoke checks: assertions like ``assert len(generator_set.generators) >= 2`` and
 ``assert result.valid or len(result.errors) == 0`` tolerate a wide range of
 outcomes. For new tests, follow ``test_insertable.py`` or
 ``test_metadata_only.py``.
 
-**No property-based testing library.** ``tests/test_random_schemas.py``
+There is no property-based testing library. ``tests/test_random_schemas.py``
 generates randomized schemas from fixed seeds and loads the rows into SQLite.
 It does not use Hypothesis, so a failing schema is not automatically reduced to
 a minimal case.
@@ -477,8 +457,8 @@ Official documentation
   the design rationale, including the explicit contrast with xUnit-style
   ``setUp``/``tearDown``.
 - `How to mark test functions with attributes <https://docs.pytest.org/en/stable/how-to/mark.html>`_,
-  covering custom markers, ``skipif``, and marker registration, exactly the
-  mechanism ``asyncio``/``slow`` and ``pytest.mark.skipif`` use in this repo.
+  covering custom markers, ``skipif``, and marker registration, which
+  ``asyncio``/``slow`` and ``pytest.mark.skipif`` use in this repo.
 - `How to parametrize fixtures and test functions <https://docs.pytest.org/en/stable/how-to/parametrize.html>`_,
   covering ``@pytest.mark.parametrize`` as used in ``test_pii_detection.py``.
 - `How to use temporary directories and files in tests <https://docs.pytest.org/en/stable/how-to/tmp_path.html>`_,
@@ -487,8 +467,8 @@ Official documentation
   the ``capsys`` fixture used in ``tests/test_cli.py`` to assert on console
   output, for example that it contains no emoji.
 - `pytest-asyncio: Concepts <https://pytest-asyncio.readthedocs.io/en/stable/concepts.html>`_,
-  explains strict versus auto mode and what auto mode actually changes,
-  directly relevant to ``asyncio_mode = "auto"`` in this project's config.
+  explains strict versus auto mode and what auto mode changes, relevant to
+  ``asyncio_mode = "auto"`` in this project's config.
 - `pytest-asyncio: Configuration reference <https://pytest-asyncio.readthedocs.io/en/stable/reference/configuration.html>`_,
   the full list of configuration options including ``asyncio_mode``.
 

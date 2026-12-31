@@ -6,21 +6,18 @@ Why Uvicorn
 -----------
 
 ``src/test_data_workbench/api/main.py`` builds a ``FastAPI`` instance called
-``app``. That object, on its own, is just a Python value: a callable that
-knows how to turn an ASGI ``scope``, ``receive``, ``send`` triple into a
-response. Nothing about constructing it opens a network socket, listens on a
-port, or reads a byte of HTTP. Something else has to sit between the
-operating system's network stack and that callable, accepting real TCP
-connections and driving the object through its protocol. That is Uvicorn's
-job, and the only one it has in this codebase.
+``app``. That object is a callable that turns an ASGI ``scope``, ``receive``,
+``send`` triple into a response. Constructing it does not open a network socket
+or read any HTTP. Something else has to accept TCP connections from the operating
+system and drive the object through its protocol. In this codebase that is
+Uvicorn's only job.
 
 ``uvicorn`` is a plain dependency in ``pyproject.toml``, ``uvicorn>=0.24.0``
 under ``[project]`` ``dependencies``, not under
 ``[project.optional-dependencies]``. ``import uvicorn`` appears in only one
-file of the package: ``api/main.py``. The CLI, the schema
-analyzer, the generator factory, none of the engine code this project exists
-to ship knows Uvicorn is there. It is entirely confined to the optional HTTP
-door onto that engine (see :doc:`fastapi` for what is behind that door).
+file of the package: ``api/main.py``. The CLI, the schema analyzer, the generator
+factory and the rest of the engine do not use Uvicorn. It belongs to the optional
+HTTP interface (see :doc:`fastapi`).
 
 The idea underneath
 --------------------
@@ -30,41 +27,36 @@ to a Python web application was **WSGI**, defined in `PEP 3333
 <https://peps.python.org/pep-3333/>`_. WSGI's whole contract is a single
 synchronous callable: ``application(environ, start_response)``. The server
 calls it, the application computes a response and calls ``start_response``,
-and the call returns. That is the entire interface. It has an unavoidable
-consequence: whatever worker (thread or process) is running that call is
-occupied for its full duration and can do nothing else. A WSGI worker has no
-way to say "I'm waiting on the network, go serve someone else for a moment."
-Serving many slow, long-lived, or concurrent connections therefore means
-provisioning many workers, one tied up per in-flight request, because the
-interface itself has no concept of suspending one request to make progress on
-another.
+and the call returns. As a consequence, the worker (thread or process) running
+that call is occupied for its full duration. A WSGI worker cannot set a request
+aside while it waits on the network and serve another. Serving many slow,
+long-lived or concurrent connections therefore takes many workers, one per
+in-flight request.
 
 **ASGI**, the Asynchronous Server Gateway Interface, is the async successor
 to that contract. Its specification lives at `asgi.readthedocs.io
 <https://asgi.readthedocs.io/en/latest/specs/main.html>`_. Instead of one
 synchronous function call, an ASGI application is an async callable,
 ``application(scope, receive, send)``, that a server drives on an **event
-loop**. The application can ``await`` at any point it is genuinely waiting on
-something, a database round trip, a downstream HTTP call, another message
-from the client, and hand control back to the loop while it waits, rather
-than blocking a whole worker for that time.
+loop**. The application can ``await`` at any point where it is waiting on
+something, such as a database round trip, a downstream HTTP call or another
+message from the client. It hands control back to the loop while it waits, so the
+worker is free for other requests.
 
-That split is the division of labour worth naming explicitly, because it is
-easy to blur:
+The work is divided like this:
 
-- The **framework** (FastAPI, via Starlette, in this project) defines what
+- The framework (FastAPI, via Starlette, in this project) defines what
   the application does: which routes exist, how a request is validated, what
   a response looks like. It is the ``scope``/``receive``/``send`` callable.
-- The **server** (Uvicorn) owns everything below that: it opens the listening
+- The server (Uvicorn) owns everything below that: it opens the listening
   socket, accepts TCP connections, parses raw bytes into HTTP requests, and
-  runs the event loop that decides, moment to moment, which suspended
-  coroutine gets to resume next.
-- **ASGI is the contract between them**, nothing more. It is why the same
-  ``app`` object in ``api/main.py`` could, in principle, run under Uvicorn or
-  under a different ASGI server (Daphne and Hypercorn are two others) without
-  either the framework or the application code changing.
+  runs the event loop that decides which suspended coroutine resumes next.
+- ASGI is the contract between them. It is why the same ``app`` object in
+  ``api/main.py`` could, in principle, run under Uvicorn or under a different
+  ASGI server (Daphne and Hypercorn are two others) without the framework or the
+  application code changing.
 
-An event loop, concretely, is a scheduler running on one thread. It keeps a
+An event loop is a scheduler running on one thread. It keeps a
 list of coroutines that are ready to run right now and a set of pending
 operations (socket reads, socket writes, timers) it is waiting on the
 operating system to report as ready. Its cycle is: run a ready coroutine
@@ -72,36 +64,29 @@ until it hits an ``await`` on something not yet available, park it, move to
 the next ready coroutine, and when the operating system reports that a
 socket a parked coroutine was waiting on is now readable or writable, mark
 that coroutine ready again. Many connections can be "in flight" on a single
-thread this way because, at any given instant, most of them are not
-computing, they are waiting on the network, and waiting costs nothing on the
-thread that is not currently doing it.
+thread this way because at any instant most of them are waiting on the network,
+and a waiting coroutine does not occupy the thread.
 
-This is exactly why async concurrency helps **I/O-bound** work and does
-nothing for **CPU-bound** work. A coroutine that is genuinely waiting on I/O
-frees the loop to serve other requests during that wait; that is the case
-the whole model is built for. A coroutine that is actually computing, running
-Python bytecode rather than awaiting something external, cannot be
+This is why async concurrency helps **I/O-bound** work and does nothing for
+**CPU-bound** work. A coroutine that is waiting on I/O frees the loop to serve
+other requests during that wait. A coroutine that is computing, running Python
+bytecode, cannot be
 interleaved with anything else on that same loop: CPython's global
 interpreter lock permits only one thread to execute Python bytecode at a
 time regardless of how many coroutines exist, and the coroutine currently
-running holds the loop's single thread until it either finishes or reaches a
-real ``await``. A synchronous, blocking call sitting inside an ``async def``
-function behaves identically from the loop's point of view: nothing about
-writing ``async def`` makes an ordinary blocking call yield control on its
-own. See `Sharp edges and limits`_ for how this project deals with that.
+running holds the loop's single thread until it finishes or reaches an
+``await`` that suspends it. A blocking call inside an ``async def`` function
+behaves the same way: writing ``async def`` does not make it yield control. See
+`Sharp edges and limits`_ for how this project deals with that.
 
 How it fits this project
 -------------------------
 
-Uvicorn's entire footprint in this codebase is the ``main()`` function at the
-bottom of ``api/main.py``. There is no
-``tdw serve`` subcommand and no console-script entry for the API in
-``pyproject.toml``'s ``[project.scripts]``; the ``tdw`` CLI is the primary
-interface, and starting the HTTP server is a separate, explicit action a
-person or a script takes on its own (see :doc:`fastapi` for why the API
-exists at all and how its routers are organised). Uvicorn does not appear
-anywhere in ``core``, ``adaptation``, or the CLI; it is confined to this one
-file, running the one ``app`` object that file builds.
+In this codebase Uvicorn is used only by the ``main()`` function at the bottom of
+``api/main.py``. There is no ``tdw serve`` subcommand and no console-script entry
+for the API in ``pyproject.toml``'s ``[project.scripts]``. The ``tdw`` CLI is the
+primary interface, and a person or a script starts the HTTP server separately
+(see :doc:`fastapi` for why the API exists and how its routers are organised).
 
 Starting the server
 ~~~~~~~~~~~~~~~~~~~~
@@ -129,7 +114,7 @@ options, checks the address, and hands over to Uvicorn:
    )
 
 ``--port`` and ``--log-level`` have the same defaults as Uvicorn itself. The
-other options matter more, and are described below.
+other options are described below.
 
 Host and port binding
 ~~~~~~~~~~~~~~~~~~~~~~
@@ -144,29 +129,28 @@ option, ``--allow-remote``. Without it the command stops:
    authentication. Add --allow-remote if that is intended, and set
    TDW_ALLOWED_HOSTS to the names it may be reached by.
 
-Listening is only half of it. The application also refuses requests that are not
-addressed to a host name it knows; :doc:`fastapi` covers that side.
+The application also refuses requests that are not addressed to a host name it
+knows; :doc:`fastapi` covers that side.
 
 Reload for development
 ~~~~~~~~~~~~~~~~~~~~~~~
 
 ``--reload`` is ``action="store_true"``, so it defaults to ``False``: an
 operator has to ask for it. When set, it is passed straight through as
-``reload=args.reload``. Uvicorn's reloader works by watching the source tree
-for file changes and restarting the server process when it sees one, which
-is exactly what makes local iteration fast and exactly why it must never run
-in a deployed service: a request that lands mid-restart is dropped, the
-watcher adds ongoing CPU and memory overhead for no runtime benefit, and (see
-`Sharp edges and limits`_) reload mode cannot be combined with running more
-than one worker process. Nothing in ``main.py`` prevents ``--reload`` from
+``reload=args.reload``. Uvicorn's reloader watches the source tree for file
+changes and restarts the server process when it sees one. That makes local
+iteration fast. It must not run in a deployed service: a request that arrives
+during a restart is dropped, the watcher uses CPU and memory for no runtime
+benefit, and reload mode cannot be combined with more than one worker process
+(see `Sharp edges and limits`_). Nothing in ``main.py`` prevents ``--reload`` from
 being passed in a context that looks like production.
 
 FastAPI defines the application, Uvicorn serves it
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-**FastAPI is not a server.** It is easy to elide the two, since most people
-meet both at once with a single ``uvicorn main:app`` command, but this
-project's own test suite draws the line cleanly. ``tests/test_api.py``:
+FastAPI is not a server. Many people meet both at once in a single
+``uvicorn main:app`` command, but this project's test suite uses the application
+without the server. From ``tests/test_api.py``:
 
 .. code-block:: python
 
@@ -179,18 +163,16 @@ project's own test suite draws the line cleanly. ``tests/test_api.py``:
            yield c
 
 The fixture hands ``app`` directly to Starlette's ``TestClient``. It needs no
-``uvicorn`` and opens no socket. That works precisely because ``app`` is nothing
-more than an ASGI-callable Python object once FastAPI has built it;
-``TestClient`` drives it in-process, without any real network involved. Uvicorn
-only enters
-the picture when something needs to be reachable over an actual TCP
-connection, which is exactly what the code in `Starting the server`_ is for
-and exactly what the test suite deliberately avoids needing.
+``uvicorn`` and opens no socket. That works because ``app`` is an ASGI-callable
+Python object once FastAPI has built it, and ``TestClient`` drives it in-process
+with no network involved. Uvicorn is needed only when something has to be
+reachable over a TCP connection, which is what the code in
+`Starting the server`_ is for.
 
 Sharp edges and limits
 -----------------------
 
-**Plain Uvicorn, not Uvicorn's "standard" extra.** ``pyproject.toml``
+The project installs Uvicorn without its "standard" extra. ``pyproject.toml``
 requires ``uvicorn>=0.24.0`` with no extra; there is no
 ``uvicorn[standard]`` anywhere in this project. That extra is what pulls in
 ``uvloop`` (a faster event-loop implementation) and ``httptools`` (a faster
@@ -198,14 +180,13 @@ HTTP/1.1 parser). Uvicorn's own event-loop and HTTP-implementation settings
 both default to ``auto``, which means "use the fast one if it's installed,
 otherwise fall back," and here it always falls back: to Python's built-in
 ``asyncio`` event loop, and to Uvicorn's bundled pure-Python ``h11`` HTTP
-parser. This is not a bug, the server works correctly either way, but it is
-a real, factual tradeoff: less raw throughput and higher latency under heavy
-concurrent load than the same code would get from the ``[standard]`` extra,
-in exchange for one fewer set of compiled dependencies to install. Given how
-secondary this API layer is to the CLI in this project (see :doc:`fastapi`),
-that is a defensible choice, and it is deliberate.
+parser. The server works correctly either way. The tradeoff is less throughput
+and higher latency under heavy concurrent load than the ``[standard]`` extra
+would give, in exchange for fewer compiled dependencies to install. The API is
+secondary to the CLI in this project (see :doc:`fastapi`), so the project accepts
+that tradeoff.
 
-**Reload must never run in production, and nothing here enforces that.**
+Reload must not run in production, and nothing here enforces that.
 ``--reload`` defaults off, but it is a bare flag with no environment check
 around it (see `Reload for development`_). Beyond the dropped-request and
 overhead concerns, reload mode and multi-worker mode are mutually exclusive
@@ -213,7 +194,7 @@ in Uvicorn: a reload-enabled process cannot also run more than one worker.
 Passing ``--reload`` to a deployed instance must be prevented operationally;
 the code does not do so.
 
-**One process here is one event loop on one core.** The start command has no
+One process here is one event loop on one core. The start command has no
 ``--workers`` option, and ``uvicorn.run()`` is called with no ``workers=``
 argument either. Everything `The idea
 underneath`_ says about overlapping I/O waits happens inside that one
@@ -223,22 +204,22 @@ process manager running several Uvicorn processes, that this dev-runner does
 not provide. The API's remembered analyses are kept in the memory of one process,
 so several would not share them.
 
-**The address check belongs to the start command.** Running ``uvicorn
+The address check belongs to the start command. Running ``uvicorn
 test_data_workbench.api.main:app --host 0.0.0.0`` yourself bypasses it. The host
 name check is part of the application and stays in force.
 
-**IPv6 loopback needs an extra allow-list entry.** ``--host ::1`` starts, and a
+IPv6 loopback needs an extra allow-list entry. ``--host ::1`` starts, and a
 request addressed to ``[::1]`` is accepted. Older versions of Starlette cut the
 host at its first colon, so the list of allowed hosts also contains ``[``, which
 matches any IPv6 address. That is safe, since an address, unlike a name, cannot
 be pointed at your machine by someone else.
 
-**Blocking work would stall the loop, so it does not run there.** The schema
+Blocking work would stall the loop, so it does not run there. The schema
 analyzer uses synchronous database drivers. The endpoints that call it are plain
 ``def`` functions, which FastAPI runs in a thread pool, so a slow database
 occupies one thread and not the event loop. :doc:`fastapi` has the details.
 
-**The dev-runner passes an import string, not the app object.** Uvicorn
+The dev-runner passes an import string to Uvicorn in place of the app object. Uvicorn
 imports ``test_data_workbench.api.main:app`` itself, which is what lets
 ``--reload`` start a fresh process. The string has to name the installed
 package, and nothing checks it until the server starts, so ``tests/test_api.py``

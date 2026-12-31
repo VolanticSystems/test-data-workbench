@@ -2,22 +2,20 @@
 SQLAlchemy
 ==========
 
-SQLAlchemy is how Test Data Workbench finds out what is actually in a
-database it has never seen before. Nothing else in the pipeline has an
-opinion about schema until SQLAlchemy's reflection reports one back.
+Test Data Workbench uses SQLAlchemy to find out what is in a database it has
+never seen before. Everything the rest of the pipeline knows about the schema
+comes from SQLAlchemy's reflection.
 
 Why SQLAlchemy
 --------------
 
-The tool's entire premise is that it does not know your schema ahead of
-time: point it at a connection string, and it has to discover tables,
-columns, types, primary keys, and foreign keys on its own, across whatever
-database engine is on the other end. Hand writing that discovery per
-database dialect is impractical, and getting it wrong quietly
-(missing a foreign key, misreading a type) would corrupt everything
-downstream that depends on the discovery being correct.
+The tool does not know your schema ahead of time. Given a connection string,
+it has to discover tables, columns, types, primary keys, and foreign keys on
+its own, across whatever database engine is on the other end. Hand writing
+that discovery per database dialect is impractical, and a mistake in it (a
+missing foreign key, a misread type) would corrupt everything downstream.
 
-SQLAlchemy solves exactly this. Its Core layer and reflection ``Inspector``
+SQLAlchemy solves this. Its Core layer and reflection ``Inspector``
 give one consistent API for reading a database's own structure back,
 whether that database is the SQLite file ``tdw demo`` builds for you or a
 production PostgreSQL instance. It is listed as a direct dependency in
@@ -30,19 +28,20 @@ The idea underneath
 -------------------
 
 Relational data and Python objects do not fit together naturally. The
-mismatch is usually described along three axes:
+mismatch is usually described along three axes: identity, navigation and
+lifetime.
 
-- **Identity.** A row's identity in a relational database is its primary
-  key value, nothing more. Two separate queries for the same row can hand
+- A row's identity in a relational database is its primary key value and
+  nothing more. Two separate queries for the same row can hand
   back two distinct Python objects with no relationship to each other,
   unless something keeps track of which object already represents which
   row.
-- **Navigation.** A relational database has no pointers. Getting from an
+- A relational database has no pointers. Getting from an
   order to the user who placed it means a join or a second query keyed by
   a foreign key value, not attribute access. Anything that makes
   ``order.user`` behave like a normal object reference is doing work the
-  relational model does not provide for free.
-- **Lifetime.** An in-memory object's lifetime is scoped to the process
+  relational model does not provide.
+- An in-memory object's lifetime is scoped to the process
   that created it. A row persists independently of any object representing
   it, and something else in the source database can change the row while
   your object still holds a value that is now stale.
@@ -56,20 +55,20 @@ and delete and flushes them together as one coordinated batch rather than as
 they happen.
 
 This project uses neither. It never opens a ``Session``, never declares a
-mapped class, and never writes a row back through SQLAlchemy at all, so
+mapped class, and never writes a row back through SQLAlchemy, so
 there is no object identity to keep consistent and no pending write to
 batch. Once ``Inspector`` methods return, the result is translated straight
 into this project's own plain dataclasses, ``Table``, ``Column``, ``ForeignKey`` and
 ``Relationship`` in ``src/test_data_workbench/core/models.py``, which know
 nothing about SQLAlchemy.
 
-What this project actually leans on is the other half of the idea:
-**reflection**, treating a database's own catalog (the system tables or
+This project relies on the other half of the idea, **reflection**: it treats a
+database's own catalog (the system tables or
 views where it describes its own structure, such as PostgreSQL's
 ``information_schema`` and ``pg_catalog``, or SQLite's ``sqlite_master``) as
 a machine-readable source of truth, rather than declaring a schema in
-Python and hoping it matches reality. This project's own test suite makes
-that catalog boundary concrete: ``tests/test_metadata_only.py`` captures
+Python and hoping it matches reality. The test suite draws the same line
+around the catalog. ``tests/test_metadata_only.py`` captures
 every SQL statement issued during an analysis and explicitly excludes
 lookups against ``sqlite_master`` and ``sqlite_temp_master`` from the "did
 this read table data" check, because those are catalog reads describing
@@ -78,17 +77,15 @@ structure, not row reads.
 How it fits this project
 ------------------------
 
-SQLAlchemy's job begins and ends inside
+SQLAlchemy does its work inside
 ``SchemaAnalyzer.analyze_production_schema``, in
 ``src/test_data_workbench/adaptation/schema_analyzer.py``. That one method
 builds the engine, builds the inspector, and turns the result into a
 ``SchemaInfo`` made entirely of this project's own dataclasses. Everything
 downstream, the ``GeneratorFactory`` in
 ``src/test_data_workbench/adaptation/generator_factory.py``, entity
-classification, dependency ordering, and code emission, operates purely on
-those dataclasses and imports no SQLAlchemy at all. Structure comes in from
-SQLAlchemy at the front of the pipeline and nothing further back ever
-touches it again.
+classification, dependency ordering, and code emission, operates on those
+dataclasses and imports no SQLAlchemy.
 
 Core and the Inspector, not the ORM
 -----------------------------------
@@ -104,8 +101,8 @@ the ORM:
    table_names = [name for name in inspector.get_table_names(schema=schema) if name not in left_out]
 
 There is no ``declarative_base()``, no mapped class, no ``Session``
-anywhere in this file, which is the correct choice for what it is doing:
-the ORM maps *known* Python classes onto tables declared ahead of time, and
+anywhere in this file. The ORM maps *known* Python classes onto tables
+declared ahead of time, and
 this project has nothing to declare ahead of time. Every ``Inspector`` call
 returns plain lists and dicts, which ``_analyze_table`` translates directly into
 this project's own dataclasses:
@@ -182,25 +179,21 @@ Connection pooling and ``pool_pre_ping``
 
 ``pool_pre_ping=True`` asks SQLAlchemy to
 test every pooled connection with a lightweight probe immediately before
-handing it to the caller, rather than handing back whatever connection is
-next in the pool and finding out it is dead only when a real query fails on
-it.
+handing it to the caller.
 
-The failure mode this guards against is ordinary and easy to hit: a
-connection can go stale while sitting idle in the pool, because the
+A connection can go stale while sitting idle in the pool, because the
 database restarted, a firewall or load balancer closed an idle connection
 underneath it, or the server enforced its own idle timeout. Without
 ``pool_pre_ping``, the first sign of trouble is a driver-level error such as
 "server closed the connection unexpectedly" surfacing on whatever query
-happened to draw the dead connection, which looks like a query problem when
-it is really a pool-hygiene problem. With it, SQLAlchemy discards the dead
-connection and opens a fresh one transparently, at the cost of one small
-probe per checkout.
+happened to draw the dead connection, which looks like a query problem
+although the cause is in the pool. With it, SQLAlchemy discards the dead
+connection and opens a fresh one, at the cost of one small probe per checkout.
 
-For a tool whose first move against an unfamiliar database is "connect and
-reflect," that small cost is worth it: a connection string that is wrong
-should fail loudly and immediately, but a connection that was fine a moment
-ago and has since gone stale should not be mistaken for the same thing.
+For a tool whose first action against an unfamiliar database is to connect and
+reflect, that cost is worth it. A wrong connection string should fail
+immediately, and a connection that has since gone stale should not look like
+the same failure.
 
 The engine and its pool live for one analysis. A ``finally`` block disposes of
 them, whether the analysis succeeded or not, so that a long-running API server
@@ -234,11 +227,11 @@ bound parameters.
 
 ``metadata_only=True`` (``--metadata-only`` in the CLI, see
 :doc:`../reference/cli` and :doc:`../concepts/privacy`) skips both methods.
-``row_count`` is then ``None``, deliberately distinct from ``0``, since ``None``
-means "not counted" and ``0`` would claim to know the table is empty. This is
-not just a docstring's promise: ``tests/test_metadata_only.py`` attaches a
-SQLAlchemy ``before_cursor_execute`` event listener across every engine created
-during a run and asserts that no captured ``SELECT`` touches the analyzed tables.
+``row_count`` is then ``None``, which is distinct from ``0``: ``None`` means
+"not counted" and ``0`` would claim to know the table is empty. A test checks
+that no rows are read. ``tests/test_metadata_only.py`` attaches a SQLAlchemy
+``before_cursor_execute`` event listener across every engine created during a
+run and asserts that no captured ``SELECT`` touches the analyzed tables.
 
 PII column flagging still runs in that mode. ``classify_column_pii`` takes a
 column name and matches it against ``PII_NAME_PATTERNS``. It never receives a
@@ -250,9 +243,9 @@ Foreign keys as a dependency graph
 Foreign keys discovered during reflection describe a directed graph:
 table A depends on table B if a row in A references a row in B. Generating
 data in a valid order (parents before the children that reference them) is
-a correctness property, not a nicety. ``GeneratorFactory.sort_by_dependencies``
-is the one place that decides it. The deploy, the constraint check, the API and
-the generated ``generate.py`` all use its result:
+required for correctness. ``GeneratorFactory.sort_by_dependencies`` alone
+decides that order. The deploy, the constraint check, the API and the
+generated ``generate.py`` all use its result:
 
 .. code-block:: python
 
@@ -305,7 +298,7 @@ SQLAlchemy: `psycopg2 <https://www.psycopg.org/docs/>`_ up to 2.0, and psycopg 3
 from 2.1. The analyzer settles it by turning the plain form into
 ``postgresql+psycopg2://``, the driver that the ``postgres`` extra installs. To
 use another one, name it in the URL. Nothing in
-``src/`` imports ``psycopg2`` directly, and it does not need to: SQLAlchemy
+``src/`` imports ``psycopg2`` directly, because SQLAlchemy
 loads it by name when a Postgres engine is created, the same way any DBAPI
 driver is loaded for its matching dialect. ``psycopg2-binary`` is listed in
 ``pyproject.toml`` only under ``[project.optional-dependencies]`` as the
@@ -317,24 +310,24 @@ support until you install ``test-data-workbench[postgres]`` as well.
 Sharp edges and limits
 ----------------------
 
-**A cycle of required references cannot be filled.** If A must reference B and B
+A cycle of required references cannot be filled. If A must reference B and B
 must reference A, neither can have the first row. The sort still ends with a
 defined order, and both the constraint check and ``generate.py`` report that the
 tables got no rows. A cycle with a nullable reference works: the table holding it
 comes first, with that reference empty. It stays empty; filling it in afterwards
 is not attempted.
 
-**Per-table reflection failures are named, not explained.** ``_analyze_table``
+Per-table reflection failures are named but not explained. ``_analyze_table``
 returns ``None`` for a table it cannot describe, for example because of missing
 permissions. The name goes into ``analysis_metadata["skipped_tables"]``, and the
 CLI prints it. The reason is not recorded.
 
-**Reflection runs one table after the other.** The tables are passed to
+Reflection runs one table after the other. The tables are passed to
 ``asyncio.gather``, but the drivers are synchronous, so nothing overlaps. A schema
 with hundreds of tables on a distant server takes the sum of all its queries. See
 :doc:`python`.
 
-**Postgres support is checked when you connect, not at install time.**
+Postgres support is checked when you connect, not at install time.
 ``psycopg2-binary`` is an optional extra. Without it, a ``postgresql://`` URL
 fails with a message that names the missing driver and the command that installs
 it.
@@ -360,12 +353,12 @@ Official documentation
   model ``create_engine`` sits on, including what ``pool_pre_ping`` does.
 - `Dealing with Disconnects
   <https://docs.sqlalchemy.org/en/20/faq/connections.html>`_: the FAQ
-  chapter walking through the stale-connection failure mode
-  ``pool_pre_ping`` exists to guard against.
+  chapter walking through the stale-connection failure that
+  ``pool_pre_ping`` guards against.
 - `ORM Session Basics
   <https://docs.sqlalchemy.org/en/20/orm/session_basics.html>`_: the
   ``Session`` object that implements the identity map and unit of work
-  patterns this project deliberately does not use.
+  patterns this project does not use.
 - `PostgreSQL dialect: psycopg2
   <https://docs.sqlalchemy.org/en/20/dialects/postgresql.html#module-sqlalchemy.dialects.postgresql.psycopg2>`_:
   what SQLAlchemy's PostgreSQL dialect expects from the psycopg2 driver.

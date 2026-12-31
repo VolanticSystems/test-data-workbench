@@ -1,4 +1,4 @@
-"""Quality gates and validation system for team contributions."""
+"""Structural checks for generators and scenarios."""
 
 import ast
 from typing import List, Dict, Any, Optional
@@ -354,8 +354,8 @@ class GeneratorValidator:
         return suggestions
 
 
-class TeamContributionValidator:
-    """Comprehensive validator for team contributions."""
+class ContributionValidator:
+    """Checks a generator or scenario file."""
     
     def __init__(self, schema_info: Optional[SchemaInfo] = None):
         self.schema_validator = SchemaValidator(schema_info) if schema_info else None

@@ -11,7 +11,7 @@ from .constraint_check import check_constraints, required_parents, run_generator
 from .generator_factory import GeneratorFactory, GeneratorSet
 from .schema_analyzer import SchemaAnalyzer, SchemaDiscoveryError, discovery_problem
 from test_data_workbench.core.models import AdaptationResult, SchemaInfo
-from test_data_workbench.core.template_generator import TeamTemplateGenerator
+from test_data_workbench.core.template_generator import TemplateGenerator
 
 # Large enough to run into unique keys that are too small, small enough to be quick.
 CHECKED_SCENARIO = "small_store"
@@ -102,7 +102,7 @@ class RapidAdapter:
     @staticmethod
     def _supporting_files(schema_info: SchemaInfo):
         builder = ConfigurationBuilder()
-        texts = TeamTemplateGenerator()
+        texts = TemplateGenerator()
         config_files = {"config.yaml": builder.create_config_file(schema_info)}
         for name, scenario in builder.create_scenario_templates(schema_info).items():
             config_files[f"scenarios/{name}.yaml"] = builder.scenario_yaml(scenario)

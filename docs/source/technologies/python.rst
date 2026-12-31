@@ -3,14 +3,12 @@ Python
 ======
 
 Python is the implementation language for the whole system: the schema
-analyzer, the generator factory, the CLI, and the optional API. Every
-dependency in ``pyproject.toml``, SQLAlchemy for schema reflection, Faker for
-values, pandas for pattern detection, Jinja2 for code generation, FastAPI and
-Pydantic for the optional HTTP layer, PyYAML, Rich, lives in the
-same ecosystem. The project itself has no compiled extension, no second
-language, and no separate build toolchain; a contributor who can read
-one file can read all of them. This page covers the language features the
-codebase actually leans on, not Python in general.
+analyzer, the generator factory, the CLI, and the optional API. The
+dependencies in ``pyproject.toml`` are Python libraries: SQLAlchemy for schema
+reflection, Faker for values, pandas for pattern detection, Jinja2 for code
+generation, FastAPI and Pydantic for the optional HTTP layer, PyYAML and Rich.
+The project itself has no compiled extension, second language or separate
+build toolchain. This page covers the language features the codebase uses.
 
 The idea underneath
 --------------------
@@ -22,23 +20,22 @@ all. PEP 483, "The Theory of Type Hints," lays out that theory, and PEP 484,
 "Type Hints," turned it into the concrete syntax and standard-library
 ``typing`` module Python has used since 3.5.
 
-The detail that matters most for reading this codebase is what gradual
-typing deliberately does not do: CPython erases annotations at runtime. A
-function declared ``def f(x: int) -> str`` will happily run ``f("not an
-int")`` and return whatever it returns; nothing in the interpreter consults
-the annotation to stop it. PEP 484 says so explicitly: the hints exist for
-static analysis tools, IDEs, and human readers, not for the runtime to
-enforce. That single fact is why this project also depends on Pydantic (see
-:doc:`pydantic`): Pydantic is the library that reads the same annotations
-and, at one specific boundary, actually checks them when an object is built.
-Everywhere else in this codebase, an annotation is a claim a static checker
-or a reader could verify, not a promise the interpreter keeps.
+When reading this codebase, remember that CPython does not enforce annotations at
+runtime. A function declared ``def f(x: int) -> str`` runs ``f("not an
+int")`` and returns whatever it returns; nothing in the interpreter consults
+the annotation to stop it. PEP 484 says that the hints exist for static
+analysis tools, IDEs, and human readers, and that the runtime does not enforce
+them. That is why this project also depends on Pydantic (see
+:doc:`pydantic`). Pydantic reads the same annotations and, at one boundary,
+checks them when an object is built. Everywhere else in this codebase, an
+annotation is a claim that a static checker or a reader can verify. The
+interpreter does not enforce it.
 
 How it fits this project
 -------------------------
 
 Nearly every public function and every dataclass field in ``core`` and
-``adaptation`` is type-hinted. Those annotations feed two other things directly:
+``adaptation`` is type-hinted. Two other things read those annotations:
 ``sphinx.ext.autodoc``, configured in ``docs/source/conf.py`` and applied to the
 engine's modules in
 :doc:`../reference/api`, renders them into the API reference without a
@@ -60,19 +57,18 @@ has to compensate for it directly:
    # Make the package importable for autodoc (src layout).
    sys.path.insert(0, os.path.abspath("../../src"))
 
-That extra line is the src layout's whole tradeoff in one place. A flat
+That extra line is the cost of the src layout. A flat
 layout, with the package directory sitting next to ``pyproject.toml``, lets
 Python import ``test_data_workbench`` straight out of the working directory,
 because the interpreter always puts the current directory on ``sys.path``.
-That is convenient and also exactly the failure mode the src layout closes
-off: an import that only succeeds because of where a command happens to be
-run, which can hide the fact that the package was never actually installed,
+That is convenient, but an import can then succeed only because of where a
+command happens to be run. This can hide that the package was never installed,
 that an entry point is missing, or that a dependency did not get pulled in.
 Under ``src/``, ``import test_data_workbench`` fails from the repository
-root unless the package has been installed, editable or not, exactly as it
-would be for anyone else using it. The CI workflows exercise that same path
-on every run: ``pip install -e ".[dev]"`` before ``pytest``, ``pip install -e
-.`` before the Sphinx build.
+root unless the package has been installed, editable or not, as it would for
+anyone else using it. The CI workflows install the package first on every run:
+``pip install -e ".[dev]"`` before ``pytest``, ``pip install -e .`` before the
+Sphinx build.
 
 Type hints without enforcement
 --------------------------------
@@ -91,14 +87,13 @@ choice changes what runs, since annotations are not evaluated for
 enforcement either way; the difference is one of style only.
 
 No tool in this repository checks whether any of these annotations are
-actually true. ``.github/workflows/ci.yml`` runs three jobs, a pytest matrix
+true. ``.github/workflows/ci.yml`` runs three jobs, a pytest matrix
 across Python 3.10 to 3.12 on Linux and Windows, a coverage run, and a
 Postgres integration test, and none of them invoke mypy, pyright, or any
 other static checker; there is no ``[tool.mypy]`` section in
-``pyproject.toml`` either. That means two things follow directly. First, the
-annotations in ``core`` and ``adaptation`` are documentation and autodoc input,
-nothing more. Second, an inconsistency between a signature and its default is
-not detected automatically.
+``pyproject.toml`` either. The annotations in ``core`` and ``adaptation`` are
+therefore documentation and autodoc input only, and an inconsistency between a
+signature and its default is not detected automatically.
 ``DefensiveGeneratorManager.register_generator`` in
 ``core/defensive_manager.py`` is typed:
 
@@ -111,8 +106,7 @@ not detected automatically.
 
 ``dependencies`` is annotated ``List[str]`` with a default of ``None``, a
 value no ``List[str]`` can ever hold. A strict type checker would reject this;
-it has no effect at runtime, because Python never looks at the annotation to
-begin with.
+it has no effect at runtime, because Python does not check the annotation.
 
 Dataclasses versus Pydantic
 ------------------------------
@@ -137,8 +131,8 @@ default to an empty list this way; ``FeatureFlags.enabled_features``
 defaults to a set literal through a ``default_factory=lambda: {...}``. None
 of these use a bare mutable literal as the default value itself, which is
 the classic version of this mistake (a default list built once at
-``def``-time and then shared, and silently mutated, across every call that
-does not pass its own).
+``def``-time and then shared and mutated across every call that does not pass
+its own).
 
 A few of these dataclasses add an alternate constructor as a
 ``@classmethod`` instead of overriding ``__init__``: ``BusinessRule.create``
@@ -169,12 +163,12 @@ Enums for closed vocabularies
 be arbitrary strings: ``EntityType`` (eleven members: ``USER``,
 ``CUSTOMER``, ``PRODUCT``, and so on down to ``UNKNOWN``) and
 ``ConstraintType`` (``PRIMARY_KEY``, ``FOREIGN_KEY``, ``UNIQUE``,
-``NOT_NULL``, ``CHECK``, ``INDEX``). They are used for real membership
-checks, not just labels; ``Column.is_primary_key`` is exactly
-``ConstraintType.PRIMARY_KEY in self.constraints``, which only works, and
-only means what it says, because ``constraints`` holds ``ConstraintType``
-members rather than the strings ``"primary_key"`` or ``"pk"`` that a
-careless caller could otherwise substitute.
+``NOT_NULL``, ``CHECK``, ``INDEX``). They are used for membership checks.
+``Column.is_primary_key`` is
+``ConstraintType.PRIMARY_KEY in self.constraints``, which works because
+``constraints`` holds ``ConstraintType`` members rather than the strings
+``"primary_key"`` or ``"pk"`` that a careless caller could otherwise
+substitute.
 
 Some closed sets are plain strings. ``BusinessRule.rule_type``
 is a bare ``str`` with a comment naming its actual closed set,
@@ -183,9 +177,9 @@ is the same, ``# "many_to_one", "one_to_one", "one_to_many", "many_to_many"``;
 and
 ``PIIColumn.category`` is a ``str`` populated from the ten keys of
 ``PII_NAME_PATTERNS`` in ``adaptation/schema_analyzer.py``
-(``"email"``, ``"name"``, ``"phone"``, and so on). Every one of these is a
-closed, known, comment-documented vocabulary in the same file that defines
-``EntityType`` for exactly that purpose, and none of them is an ``Enum``. A
+(``"email"``, ``"name"``, ``"phone"``, and so on). Each of these is a closed
+vocabulary, documented in a comment in the same file that defines
+``EntityType``, and none of them is an ``Enum``. A
 value of ``rule_type="pattern-ish"`` or ``category="unknown"`` is
 accepted the same as a correct one; only the two constraint- and
 entity-facing fields get the type-safety ``Enum`` provides. The parallel
@@ -196,8 +190,8 @@ worked example implies a fixed set of choices, is covered in
 Async: where it helps and where it does not
 ---------------------------------------------------------
 
-The engine's main methods are ``async def``, and it is worth knowing how little
-that says by itself.
+The engine's main methods are ``async def``, which does not by itself make
+their work concurrent.
 
 ``SchemaAnalyzer.analyze_production_schema`` builds one ``_analyze_table``
 coroutine per discovered table and runs them together:
@@ -218,7 +212,7 @@ Python documentation describes the consequence in the "Running Blocking Code"
 section of `Developing with asyncio`_: a blocking call delays every other task
 that shares the loop.
 
-There are two ways out of that, and the project uses both. When deploy writes its
+The project deals with this in two ways. When deploy writes its
 files, it hands the blocking part to a thread and awaits the result:
 
 .. code-block:: python
@@ -271,11 +265,9 @@ imported inside ``build_parser()`` rather than at module load time. That keeps
 importing ``cli/main.py`` cheap, but not running it: ``build_parser()`` imports
 all four modules, also for ``tdw --version``. Rich (see
 :doc:`rich`) sits on top of this for output, tables, panels, and progress
-spinners, but it plays no part in defining or parsing arguments; that is
-``argparse`` end to end. It mirrors the project's broader dependency
-discipline described in :doc:`index`: reach for the standard library before
-adding a dependency, and a CLI parser is squarely inside what ``argparse``
-already does well.
+spinners, but ``argparse`` alone defines and parses arguments. This follows
+the approach to dependencies described in :doc:`index`. The standard library
+comes first, and ``argparse`` handles a CLI parser well.
 
 Version floor: 3.10, and what depends on it
 ------------------------------------------------
@@ -284,7 +276,7 @@ Version floor: 3.10, and what depends on it
 for 3.10, 3.11, and 3.12, and the CI matrix in :doc:`../reference/testing`
 runs all three, on both Ubuntu and Windows.
 
-Nothing in this codebase's own source actually requires 3.10. Two syntax
+Nothing in this codebase's own source requires 3.10. Two syntax
 features shipped in that release: the ``match``/``case`` statement (PEP
 634) and the ``X | Y`` union syntax in annotations (PEP 604). Neither
 appears anywhere under ``src/``; there is no ``match`` statement in the
@@ -293,11 +285,10 @@ either; the release's other headline items, better ``SyntaxError`` and
 ``NameError`` messages ("did you forget parentheses around the
 comprehension target?", "did you mean: ..."), and parenthesized ``with``
 statements spanning multiple lines, are interpreter and grammar
-conveniences a codebase benefits from just by running on 3.10, not features
-its own code has to opt into. So the floor is a deployment-target choice
-more than a language-feature requirement: 3.10 is old enough to be widely
-available and new enough to still receive attention, and the project simply
-has not needed anything past it.
+conveniences a codebase gets just by running on 3.10. The floor is therefore a
+deployment-target choice more than a language-feature requirement. 3.10 is
+widely available and still receives attention, and the project has not needed
+a later version.
 
 Sharp edges and limits
 -------------------------
@@ -307,12 +298,12 @@ pyright, or ruff step in ``.github/workflows/ci.yml``, and no
 ``[tool.mypy]`` or equivalent configuration in ``pyproject.toml``. The only
 things that ever read these annotations are ``sphinx.ext.autodoc``, for
 documentation, and Pydantic, at the one boundary described above. Everywhere
-else, "the code is type-hinted" describes intent and readability, not a
-verified property; ``register_generator``'s ``dependencies: List[str] = None``
+else, "the code is type-hinted" states intent and helps a reader, but nothing
+has verified it. ``register_generator``'s ``dependencies: List[str] = None``
 is one example of an annotation that does not match its default.
 
-Closed vocabularies are only sometimes closed. ``EntityType`` and
-``ConstraintType`` are real ``Enum`` classes; ``BusinessRule.rule_type``,
+Not every closed vocabulary is enforced. ``EntityType`` and
+``ConstraintType`` are ``Enum`` classes; ``BusinessRule.rule_type``,
 ``Relationship.relationship_type``, and ``PIIColumn.category`` are bare
 ``str`` fields with the same kind of fixed, comment-documented set of
 values, in the same ``core/models.py`` file, and accept anything.
@@ -320,10 +311,9 @@ values, in the same ``core/models.py`` file, and accept anything.
 Dataclasses carry no construction-time validation of their own.
 ``Column(name=123, data_type=None)`` builds without complaint; a
 ``dataclass``'s generated ``__init__`` assigns whatever it is given and
-never consults the annotations, the same erasure that motivates Pydantic at
-the API boundary in the first place (see :doc:`pydantic`) applies with
-equal force here, just without Pydantic sitting in front of it to catch
-anything.
+never consults the annotations. The erasure that motivates Pydantic at the API
+boundary (see :doc:`pydantic`) applies here too, and no Pydantic model is
+there to catch a wrong type.
 
 Several fields are typed ``Dict[str, Any]`` and stop there:
 ``SchemaInfo.analysis_metadata``, ``GeneratorConfig.generation_rules`` and
@@ -331,9 +321,9 @@ Several fields are typed ``Dict[str, Any]`` and stop there:
 reader has to go find where each one is populated to know its actual shape.
 
 Broad ``except Exception`` handlers are common in this project, because one
-table that causes trouble must not stop the others. The cost is real: a bug in
-the tool and an expected failure get caught by the same line. What keeps that
-acceptable is that the result is reported. A table that cannot be read is named,
+table that causes trouble must not stop the others. The cost is that a bug in
+the tool and an expected failure get caught by the same line. The result is
+still reported. A table that cannot be read is named,
 a generator that raises is listed with its message, and a failed connection
 becomes an error with an exit code. The exceptions are the row count and the
 pattern sampling, which are left out without a message when they fail.
@@ -353,7 +343,7 @@ Further reading
   Hints," the gradual-typing theory this page's "idea underneath" section
   names.
 - `PEP 484 <https://peps.python.org/pep-0484/>`_: "Type Hints," the
-  specification that made annotations erased-at-runtime by design, and the
+  specification under which annotations are not enforced at runtime, and the
   same PEP :doc:`pydantic` cites for the boundary Pydantic enforces instead.
 - `src layout vs flat layout <https://packaging.python.org/en/latest/discussions/src-layout-vs-flat-layout/>`_:
   the Python Packaging User Guide's own explanation of the failure mode the
@@ -375,7 +365,7 @@ Further reading
   statement specification, the other 3.10 syntax feature absent from this
   codebase.
 - `What's New In Python 3.10 <https://docs.python.org/3/whatsnew/3.10.html>`_:
-  the full list of what the version floor actually adds, syntax and
+  the full list of what the version floor adds, syntax and
   otherwise.
 
 .. _Developing with asyncio: https://docs.python.org/3/library/asyncio-dev.html
@@ -395,6 +385,6 @@ Further reading
 **Videos**
 
 - `Łukasz Langa - Thinking In Coroutines - PyCon 2016 <https://www.youtube.com/watch?v=l4Nn-y9ktd4>`_
-  (PyCon 2016): a talk on how coroutines and the event loop actually behave
+  (PyCon 2016): a talk on how coroutines and the event loop behave
   underneath ``async``/``await``, the model this page's async section
   depends on.

@@ -329,7 +329,7 @@ if __name__ == "__main__":
 ''')
 
 
-class TeamTemplateGenerator:
+class TemplateGenerator:
     """Create the text files that accompany generated code."""
 
     def __init__(self):

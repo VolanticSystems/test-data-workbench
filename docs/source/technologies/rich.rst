@@ -3,8 +3,8 @@ Rich
 ====
 
 Rich is the presentation layer for the ``tdw`` command line tool. It does not decide
-what to analyze, generate, or validate; it takes the plain Python values the CLI
-already computed and turns them into readable terminal output: tables, panels,
+what to analyze, generate, or validate. It takes the plain Python values the CLI
+already computed and turns them into terminal output: tables, panels,
 a spinner, and a live-updating status display.
 
 Why Rich
@@ -17,29 +17,28 @@ under ``[project.scripts]``, and the alternative, FastAPI, is optional
 registers (``analyze``, ``deploy``, ``validate``, ``demo``) reports to the
 terminal: a discovered table list, a
 deployment's phase-by-phase status, a validation verdict. For most
-users of this tool, that printed output is the whole product experience, not a log
-trailing behind it.
+users of this tool, that printed output is all they see of it.
 
-``pyproject.toml`` pins ``rich>=13.7.0`` as an unconditional runtime dependency, not
-an optional extra, and that placement matches how the code uses it. Without Rich
-installed, the CLI modules do not merely look worse; they fail to import.
+``pyproject.toml`` pins ``rich>=13.7.0`` as an unconditional runtime dependency,
+and that placement matches how the code uses it. Without Rich installed, the CLI
+modules fail to import.
 
 The idea underneath
 ------------------------------------------------------------------------------------------
 
-Terminal output that looks like a table, a colored panel, or a spinner is not a
-special display mode. It is ordinary text interleaved with ANSI escape sequences:
+Terminal output that looks like a table, a colored panel, or a spinner is
+ordinary text interleaved with ANSI escape sequences:
 short byte sequences, standardized in ECMA-48 and summarized on Wikipedia's "ANSI
 escape code" page, that tell the terminal emulator to move the cursor, change a
 color, or clear part of the screen instead of printing a visible character. A
 hand-written ``print("\033[32mgreen\033[0m")`` and Rich's
 ``console.print("[green]green[/green]")`` both end up writing bytes to the same file
-descriptor; the difference is entirely in how those bytes get produced.
+descriptor; the difference is in how those bytes are produced.
 
-Producing them by hand means tracking, yourself, how wide "green" is once its color
-codes are stripped back out (needed for column alignment), how a string wraps at a
-given terminal width, and how two overlapping styles combine into one escape
-sequence instead of clobbering each other. Rich's internal model exists to do that
+Producing them by hand means tracking how wide "green" is once its color codes
+are stripped out (needed for column alignment), how a string wraps at a given
+terminal width, and how two overlapping styles combine into one escape sequence
+without overwriting each other. Rich's internal model exists to do that
 measuring and composing once. The Textualize engineering blog describes the
 underlying representation as a "Segment", a run of text paired with the ``Style``
 that applies to it, and states that Segments are converted into ANSI escape codes
@@ -49,7 +48,7 @@ terminal's width and each cell's text width, and they decide layout before a sin
 escape code is emitted.
 
 The other half of the same idea is knowing when not to emit escape codes at all. A
-well-behaved terminal tool checks whether its output is actually going to a
+well-behaved terminal tool checks whether its output is going to a
 terminal, typically via ``isatty()`` on the underlying file object, before deciding
 to color anything. Rich's own ``Console`` does this automatically: per its
 documentation, "if Rich detects that it is not writing to a terminal it will strip
@@ -57,21 +56,18 @@ control codes from the output," falling back to plain text; a caller who wants
 control codes written into a regular file anyway has to explicitly pass
 ``force_terminal=True``. Piping a well-behaved CLI's output into a file, into
 ``less``, or into a CI log should read as clean text, not a screen full of literal
-``\x1b[1m`` sequences, and that has to happen automatically rather than by asking
-every caller to remember a ``--no-color`` flag.
+``\x1b[1m`` sequences, and that has to happen automatically, without every caller
+having to remember a ``--no-color`` flag.
 
-None of this is decoration on top of a "real" text-only tool. A command line
-program's stdout is its interface in the same sense a window full of widgets is a
-GUI's interface: a table that misaligns because a character was measured wrong, or a
-spinner that leaves broken escape sequences in a saved log, is a design defect the
-same way a broken button is. Rich exists because that interface carries the same
-obligations a GUI does, met with the constraints of a terminal instead of a window
-system.
+A command line program's stdout is its interface, as a window full of widgets is
+a GUI's. A table that misaligns because a character was measured wrong, or a
+spinner that leaves broken escape sequences in a saved log, is a defect in the
+same way a broken button is.
 
 How it fits this project
 ------------------------------------------------------------------------------------------
 
-Rich is imported in exactly four files, all under ``src/test_data_workbench/cli/``:
+Rich is imported in four files, all under ``src/test_data_workbench/cli/``:
 ``analyze.py``, ``deploy.py``, ``validate.py``, and ``demo.py``. It does
 not appear anywhere in ``core/``, ``adaptation/``, or ``api/``. Schema analysis, code
 generation, and validation logic never import Rich; they return plain Python objects
@@ -81,9 +77,9 @@ of underlying data as JSON instead, with no Rich involvement at all.
 
 ``cli/main.py``'s ``build_parser`` wires the four subcommands into one ``argparse``
 parser and dispatches each to its module's ``_run`` function via
-``parser.set_defaults(func=_run)``. From there, each subcommand module is entirely
-responsible for its own console output; nothing about presentation is shared through
-``main.py`` itself.
+``parser.set_defaults(func=_run)``. From there, each subcommand module is
+responsible for its own console output; ``main.py`` shares nothing about
+presentation.
 
 Console lifecycle: one instance per module
 ------------------------------------------------------------------------------------------
@@ -100,11 +96,11 @@ from ``analyze.py``) and ``run_deploy()`` (imported from ``deploy.py``), each of
 which prints through its own module's ``console``, not ``demo.py``'s. A single
 ``tdw demo`` invocation therefore writes through three separate ``Console()``
 instances in sequence. That still behaves correctly, because every ``Console()``
-independently detects and writes to the same real terminal, but it is worth naming
-precisely: within a module, Rich's "reuse one Console" guidance is followed; across
-modules, it is one instance per module, not one instance overall.
+independently detects and writes to the same terminal. Rich's "reuse one
+Console" guidance is followed within a module, and each module has its own
+instance.
 
-The pattern earns its keep inside ``deploy.py``: the ``except Exception`` branch
+The pattern matters inside ``deploy.py``: the ``except Exception`` branch
 calls ``console.print(Panel(...))`` while a ``Live(..., console=console)`` context is
 still open (the ``except`` sits inside the same ``with Live(...) as live:`` block as
 the ``try``). Passing that same ``console`` object into ``Live(...)`` is what makes
@@ -148,11 +144,10 @@ suggestion together, each row's "Type" cell colored by kind (``"[red]Error[/red]
 ``"[yellow]Warning[/yellow]"``, ``"[blue]Suggestion[/blue]"``). ``deploy.py`` rebuilds a phase-status table
 repeatedly, covered under `Progress and Live: the two long-running commands`_.
 
-The ``"Unknown"`` fallback for a missing row count, in the snippet above, is not a
-Rich feature by itself, but it is the kind of detail Rich's declarative cell
-rendering makes easy to get right: a ``--metadata-only`` analysis
+The ``"Unknown"`` fallback for a missing row count, in the snippet above, comes
+from the project's code. A ``--metadata-only`` analysis
 (:doc:`../concepts/privacy`) leaves ``row_count`` as ``None``, and the code turns
-that into an explicit word instead of a blank cell or a stray ``"None"`` string.
+that into the word ``Unknown``, so the cell is neither blank nor ``"None"``.
 
 Panels for status and next steps
 ------------------------------------------------------------------------------------------
@@ -176,20 +171,19 @@ the panel's frame as its own signal:
        border_style="green" if status_word == "within" else "yellow",
    ))
 
-A recurring project-level convention, not a Rich feature by itself but one ``Panel``
-makes visually distinct from the data printed above it, is a "next steps" panel or
-line block on every successful command: ``analyze.py``'s "Recommendations" panel
-suggests running ``tdw deploy``, then ``tdw validate``;
+By project convention, every successful command ends with a "next steps" panel or
+block of lines, set apart from the data above it. ``analyze.py``'s
+"Recommendations" panel suggests running ``tdw deploy``, then ``tdw validate``;
 ``deploy.py`` prints a "Next steps" list suggesting ``generate.py`` and ``tdw
-validate``. Through these, the subcommands read like stops on one guided
-pipeline, even though nothing at the code level enforces that order.
+validate``. These suggest an order for the subcommands, but the code does not
+enforce it.
 
 Progress and Live: the two long-running commands
 ------------------------------------------------------------------------------------------
 
-``analyze`` and ``deploy`` are the only two commands that do real, potentially slow
+``analyze`` and ``deploy`` are the only two commands that do potentially slow
 work (``analyze_production_schema``, ``analyze_and_adapt``), and each reaches for a
-different Rich primitive suited to what it actually knows about its own progress.
+different Rich primitive suited to what it knows about its own progress.
 
 ``analyze.py`` has no notion of how far along it is, only that it is working, so it
 uses an indeterminate spinner:
@@ -222,10 +216,9 @@ task is removed with ``progress.remove_task(task)`` on both the success path and
 inside the ``except`` block, before the caught exception is re-raised; there is no
 "completed" state shown, only "in progress" followed by disappearance.
 
-``deploy.py`` knows something ``analyze.py`` does not: there are exactly three named
-phases ("Schema Discovery", "Generator Creation", "Template Generation"), each with
-a target time, so it uses ``rich.live.Live`` to keep re-rendering a phase-status
-table in place, rather than a spinner with no structure:
+``deploy.py`` has three named phases ("Schema Discovery", "Generator Creation",
+"Template Generation"), each with a target time, so it uses ``rich.live.Live`` to
+keep re-rendering a phase-status table in place:
 
 .. code-block:: python
 
@@ -251,8 +244,8 @@ Creation" and "Template Generation" never pass through a visible ``"running"``
 state; the table jumps from ``"pending"`` straight to a final ``"done"``,
 ``"over"`` or ``"failed"`` in that last update, because nothing inside ``analyze_and_adapt`` reports
 back to ``live.update()`` while it runs. ``refresh_per_second=4`` governs how often
-Rich would redraw if the content changed, not how often the content actually
-changes here.
+Rich would redraw if the content changed, not how often the content changes
+here.
 
 Inline markup: how style gets into the text
 ------------------------------------------------------------------------------------------
@@ -302,39 +295,37 @@ output holds nothing but JSON and can be piped into another program.
 Sharp edges and limits
 ------------------------------------------------------------------------------------------
 
-**Test coverage of the presentation layer is limited.** ``tests/test_cli.py`` runs every
+Test coverage of the presentation layer is limited. ``tests/test_cli.py`` runs every
 subcommand's ``main()`` in-process and does assert on some literal text captured
 through ``capsys``, and ``tests/test_hostile_input.py`` checks that database names
 cannot control the terminal. Nothing in the test suite
 asserts on a ``Table``'s column count, a ``Panel``'s title or border color, or how
 many times ``Live.update()`` fires.
 
-**Terminal detection is left to Rich and is not tested directly.** None of the four CLI files call ``isatty()``, set ``force_terminal``, or read
-``NO_COLOR``, so whether ANSI codes get emitted at all is delegated completely
-to Rich's own detection (see `The idea underneath`_). That works, and pytest's
-``capsys`` fixture is itself a non-terminal file object, so the whole test suite
-already runs the CLI through the "not a terminal" branch of that detection on every
-run. Nothing in ``test_cli.py``, though, exercises the actual terminal branch, or
+Terminal detection is left to Rich and is not tested directly. None of the four
+CLI files call ``isatty()``, set ``force_terminal``, or read ``NO_COLOR``, so
+Rich's own detection decides whether ANSI codes are emitted (see
+`The idea underneath`_). pytest's ``capsys`` fixture is a non-terminal file
+object, so the test suite runs the CLI through the "not a terminal" branch of
+that detection. Nothing in ``test_cli.py`` exercises the terminal branch, or
 checks what a redirected ``tdw deploy > deploy.log`` looks like once ``Live``'s
 cursor-control codes are stripped.
 
-
-
-**Color choices lean on the terminal's own named palette, which is not a complete
-answer to contrast.** Every style used across the four files (``cyan``, ``magenta``,
+Color choices rely on the terminal's own named palette, which does not guarantee
+contrast. Every style used across the four files (``cyan``, ``magenta``,
 ``green``, ``yellow``, ``red``, ``blue``, ``bold``) is one of Rich's standard named
 colors, which map to whatever the sixteen ANSI colors mean in the user's own
 terminal theme, not to a fixed hex value the way a web palette would. That makes the
-output more theme-adaptive than a fixed-color GUI, but it is not a guarantee of
-legibility: ``yellow`` specifically carries meaningful content, the "Estimated Rows"
+output more theme-adaptive than a fixed-color GUI, but it does not guarantee
+legibility. ``yellow`` carries meaningful content: the "Estimated Rows"
 column in ``analyze.py``, the ``"running"`` status in ``deploy.py``'s phase table,
 and several ``"[yellow]...[/yellow]"`` warning lines, and plain yellow text is a
 well-known low-contrast combination against a light or white terminal background.
-Nothing in this codebase adapts to the terminal's actual background color; each
-piece of content just picks a fixed color name.
+Nothing in this codebase adapts to the terminal's background color; each piece of
+content uses a fixed color name.
 
-**Panel border color is not always paired with a text label, and in one case it is
-the only signal.** ``deploy.py``'s three ``border_style`` panels (``"green"``,
+Panel border color is not always paired with a text label, and in one case it is
+the only signal. ``deploy.py``'s three ``border_style`` panels (``"green"``,
 ``"yellow"``, ``"red"``) each pair that color with a title and body that separately
 state the outcome in words ("Deployment complete" with "within" or "over" spelled
 out, "Deployment failed", "Failure"), so the border color there reinforces text that
@@ -348,8 +339,8 @@ capture where color did not survive, cannot tell from that panel alone whether t
 run succeeded; only the process's exit code (``return code``)
 reliably carries that information.
 
-**The dispatcher's own cancellation message bypasses Rich entirely.** ``cli/main.py``
-does not import Rich at all. On ``KeyboardInterrupt``, ``main()`` calls the bare
+The dispatcher's own cancellation message bypasses Rich. ``cli/main.py``
+does not import Rich. On ``KeyboardInterrupt``, ``main()`` calls the bare
 builtin ``print("\nCancelled by user.", file=sys.stderr)`` rather than going through
 any module's ``console``. The help and usage texts come from ``argparse`` and do not
 use Rich either.

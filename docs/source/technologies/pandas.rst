@@ -5,32 +5,28 @@ pandas
 Why pandas
 ----------------------------------------------------------------------
 
-``schema_analyzer.py`` is the one file in this project that ever looks at
-actual row data rather than a database's own catalog of tables and columns
-(see :doc:`sqlalchemy`). When
+``schema_analyzer.py`` is the only file in this project that reads row data as
+well as the database's own catalog of tables and columns (see
+:doc:`sqlalchemy`). When
 ``metadata_only`` is left at its default of ``False``,
 ``SchemaAnalyzer._detect_business_rules`` samples up to 100 rows from each
-of the first five analyzed tables and asks a per-column question of each
-sample: does this column look like it holds email addresses or phone
-numbers, or do its numbers all fall between 0 and 100. The answers are shown to
+of the first five analyzed tables and checks each column of each sample for
+whether it looks like it holds email addresses or phone numbers, or whether
+its numbers all fall between 0 and 100. The answers are shown to
 the user and do not influence the generated code. Primary and foreign
 keys are left out, since their values identify rows rather than describe them.
-``pandas.read_sql`` is the function that turns a SQLAlchemy query result
-into something that already has that per-column shape, typed columns, a
-``.dropna()``, a ``.dtype``, a ``.min()``/``.max()``, instead of a list of
-raw DB-API row tuples the code would otherwise have to transpose and
-type-check by hand.
+``pandas.read_sql`` turns a SQLAlchemy query result into typed columns with
+``.dropna()``, ``.dtype`` and ``.min()``/``.max()``. Without it, the code would
+have to transpose and type-check raw DB-API row tuples by hand.
 
-That is the entire role pandas plays here, and it is worth stating
-plainly, because pandas is also a required base dependency: ``pyproject.toml``
+pandas has no other role here, yet it is a required base dependency:
+``pyproject.toml``
 pins ``pandas>=2.1.3`` outside ``[project.optional-dependencies]``, so it
 installs on every ``pip install test-data-workbench``, whether or not a
 user ever runs an analysis that reaches this sampling code path.
 ``schema_analyzer.py`` is the only file in the entire project that imports
 pandas; nothing in ``core``, the rest of ``adaptation``, ``api``, or
-``cli`` touches it. Whether that weight is earned belongs in Sharp edges
-and limits below; this section is only about what pandas is actually asked
-to do.
+``cli`` touches it.
 
 The idea underneath
 ----------------------------------------------------------------------
@@ -40,14 +36,13 @@ labeled data structure with columns of potentially different types. You
 can think of it like a spreadsheet or SQL table, or a dict of Series
 objects" (`Intro to data structures
 <https://pandas.pydata.org/pandas-docs/version/2.1/user_guide/dsintro.html>`_).
-Two ideas sit underneath that one sentence, and both predate pandas
-itself.
+Behind that sentence are two ideas that are older than pandas.
 
 The first is columnar storage. A DataFrame is not a list of row-records
 the way a CSV reader or a list of dicts would represent one; each column
 is held as its own typed array, built on NumPy's ``ndarray``, and a
 DataFrame behaves more like a dict of same-length columns than a list of
-same-shape rows. That layout favors exactly the kind of question this
+same-shape rows. That layout favors the kind of question this
 project asks of it: "what is the minimum of this one column, across every
 sampled row" touches one contiguous block of memory of a single known
 type, rather than walking every row and picking one field out of each.
@@ -59,17 +54,17 @@ performance," and defines vectorization as "the absence of any explicit
 looping, indexing, etc., in the code" because that looping happens
 instead "behind the scenes, in optimized, pre-compiled C code" (`What is
 NumPy? <https://numpy.org/doc/stable/user/whatisnumpy.html>`_). A pandas
-column, a ``Series``, is backed by exactly this kind of array, so calling
+column, a ``Series``, is backed by this kind of array, so calling
 ``.min()`` or ``.dropna()`` on it hands the looping to code compiled once
 in advance rather than interpreted element by element on every call. The
 same reasoning is why pandas ships a parallel vectorized string API,
 ``Series.str``, as a compiled alternative to writing
 ``for val in column: re.match(...)`` by hand in Python.
 
-Neither idea originates with pandas. The DataFrame is pandas' own
+The DataFrame is pandas' own
 counterpart to R's ``data.frame``, the two-dimensional, column-typed table
-structure R had already made standard for statistical computing; pandas'
-own documentation says as much directly, describing itself as providing
+structure R had already made standard for statistical computing. pandas'
+own documentation describes the library as providing
 "a lot of the data manipulation and analysis functionality that people use
 R for" and mapping R's ``data.frame`` to pandas' ``DataFrame`` as the
 equivalent structure (`Comparison with R / R libraries
@@ -80,18 +75,18 @@ pandas and that pandas builds on rather than reimplements.
 How it fits this project
 ----------------------------------------------------------------------
 
-pandas' involvement begins and ends inside two methods in
+pandas is used inside two methods in
 ``src/test_data_workbench/adaptation/schema_analyzer.py``:
 ``SchemaAnalyzer._detect_business_rules`` and the ``_analyze_data_patterns``
 helper it calls. Both run only when ``analyze_production_schema`` executes
 without ``metadata_only=True`` (see :doc:`sqlalchemy` for the full guard).
-A ``pandas.DataFrame`` is built, inspected, and discarded entirely within
-that one call chain; by the time ``_detect_business_rules`` returns, its
+A ``pandas.DataFrame`` is built, inspected, and discarded within that one call
+chain; by the time ``_detect_business_rules`` returns, its
 result is a plain list of ``BusinessRule`` dataclass instances
 (``src/test_data_workbench/core/models.py``), and no DataFrame or Series
 survives past that return. Everything downstream, dependency ordering,
 template rendering, generator code emission, works from those dataclasses
-and never imports pandas at all.
+and never imports pandas.
 
 Reading a sampled query into a DataFrame
 ----------------------------------------------------------------------
@@ -159,8 +154,8 @@ Column-by-column pattern detection
 ``_analyze_data_patterns`` iterates ``df.columns``, and for each one takes
 ``df[column]``, a ``Series``, and calls ``.dropna()`` before doing
 anything else. A column with fewer than 10 non-null values remaining
-(``len(col_data) < 10``) is skipped outright, no pattern detection is
-attempted on a thin sample. Neither text check scans
+(``len(col_data) < 10``) is skipped, and no pattern detection is attempted on
+so small a sample. Neither text check scans
 ``col_data`` in full: ``col_data.head()`` returns pandas' default of the
 first five non-null values. One email address among those five is enough. The
 phone check is stricter, because dates and long numbers resemble phone numbers:
@@ -187,8 +182,8 @@ Type checks read straight off the DataFrame
            ))
 
 ``df[column].dtype in ['int64', 'float64']`` relies on pandas' dtype
-objects comparing equal to a plain string on the right-hand side; no
-casting or parsing happens here, pandas already inferred the column's
+objects comparing equal to a plain string on the right-hand side. No
+casting or parsing happens here, because pandas already inferred the column's
 dtype when ``pd.read_sql`` built the DataFrame from the query result. When
 the dtype matches, ``col_data.min()`` and ``col_data.max()``, called on
 the Series the loop above already passed through ``dropna()``, are the
@@ -199,46 +194,43 @@ is left to the reader: a quantity and a percentage look the same here.
 Sharp edges and limits
 ----------------------------------------------------------------------
 
-**The dependency is large relative to its use.** ``pandas>=2.1.3`` is a
+The dependency is large relative to its use. ``pandas>=2.1.3`` is a
 required base dependency, not an extra, and pandas pulls in NumPy as its
 own required dependency underneath it. Installing this project means
 installing both, on every machine that runs ``pip install
 test-data-workbench``, for a CLI tool where a user feels startup latency
-directly. What that buys, in this codebase, is one ``pd.read_sql`` call, a
+directly. In this codebase that buys one ``pd.read_sql`` call, a
 ``.dropna()``, two ``.head()`` calls, a ``.dtype`` comparison, and a
-``.min()``/``.max()`` pair, confined to two methods in one file. The project
-uses only a small part of pandas.
+``.min()``/``.max()`` pair, confined to two methods in one file.
 
-**The import cost is paid on every run, not only when the pandas code
-path executes.** ``import pandas as pd`` sits at module level, at the top
+The import cost is paid on every run, not only when the pandas code
+path executes. ``import pandas as pd`` sits at module level, at the top
 of ``schema_analyzer.py``, next to ``sqlalchemy``. That module loads
 whenever ``SchemaAnalyzer`` is needed, which is on every ``tdw analyze``
 and ``tdw deploy`` invocation, including ones run with
 ``--metadata-only``, where ``_detect_business_rules`` returns immediately
 without ever calling into pandas. The import happens regardless of that
-flag; only the work behind it is conditional.
+flag.
 
-**The work is small.** At most 100 rows from each of five tables are examined,
+The work is small. At most 100 rows from each of five tables are examined,
 so pandas' performance advantages do not apply, and the standard library could
 do the same job.
 
-**The pattern checks are not vectorized.** pandas ships ``Series.str``, a vectorized
-string-matching API, for exactly the kind of email- and phone-pattern
-check ``_analyze_data_patterns`` performs. The actual code instead calls
+The pattern checks are not vectorized. pandas ships ``Series.str``, a
+vectorized string-matching API, for the kind of email- and phone-pattern
+check ``_analyze_data_patterns`` performs. The code instead calls
 ``col_data.head()`` to pull out five plain Python values and checks each
 one with Python's own ``re`` module. That is
 ordinary Python string handling running on a value pulled out of a
-DataFrame, not vectorization; operating on a ``Series`` rather than a list
-is incidental to how the check actually executes.
+DataFrame, and it is not vectorized.
 
-**The dtype check is an exact string match, not a numeric-type test.**
+The dtype check is an exact string match, not a numeric-type test.
 ``df[column].dtype in ['int64', 'float64']`` matches only those two
 specific dtype strings. A column that reflects as 32-bit (``int32``,
 ``float32``), pandas' own nullable integer type (``Int64``), or a boolean
-column, is silently excluded from the range check, with
-no error and nothing in the result noting it was skipped.
-``pandas.api.types.is_numeric_dtype`` exists for exactly this kind of
-check.
+column, is excluded from the range check, with no error and nothing in the
+result noting it was skipped. ``pandas.api.types.is_numeric_dtype`` exists for
+this kind of check.
 
 Further reading
 ----------------------------------------------------------------------
@@ -252,7 +244,7 @@ Official documentation
   release line this project pins.
 - `Intro to data structures
   <https://pandas.pydata.org/pandas-docs/version/2.1/user_guide/dsintro.html>`_:
-  the page defining what a DataFrame actually is, source of the quote used
+  the page defining what a DataFrame is, source of the quote used
   above.
 - `Comparison with R / R libraries
   <https://pandas.pydata.org/pandas-docs/version/2.1/getting_started/comparison/comparison_with_r.html>`_:
@@ -260,7 +252,7 @@ Official documentation
   ``data.frame``.
 - `pandas.read_sql
   <https://pandas.pydata.org/pandas-docs/version/2.1/reference/api/pandas.read_sql.html>`_:
-  the exact function ``_detect_business_rules`` calls to build a DataFrame
+  the function ``_detect_business_rules`` calls to build a DataFrame
   from a SQLAlchemy connection and query.
 - `pandas.Series.dropna
   <https://pandas.pydata.org/pandas-docs/version/2.1/reference/api/pandas.Series.dropna.html>`_:
@@ -293,9 +285,9 @@ Tutorials and blogs
 
 - `Pandas vectorization: faster code, slower code, bloated memory
   <https://pythonspeed.com/articles/pandas-vectorization/>`_ (Itamar
-  Turner-Trauring): a grounded look at when pandas vectorization actually
-  pays off and when it does not, directly relevant to a code path that
-  never processes more than 100 rows at a time.
+  Turner-Trauring): a look at when pandas vectorization pays off and when it
+  does not, relevant to a code path that never processes more than 100 rows at
+  a time.
 - `NumPy Basics: Arrays and Vectorized Computation
   <https://wesmckinney.com/book/numpy-basics>`_ (Wes McKinney, *Python for
   Data Analysis*, 3rd edition, free online): the loop-versus-vectorized-array
@@ -309,4 +301,4 @@ Videos
   <https://www.youtube.com/watch?v=nxWginnBklU>`_ (PyGotham 2019): a
   conference talk on what vectorization buys and why, useful context for
   judging how little of that benefit this project's own pandas usage
-  actually draws on.
+  draws on.
